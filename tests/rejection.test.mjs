@@ -208,6 +208,59 @@ test('asks one question at a time', async () => {
   assert.equal(run.injected.length, 1);
 });
 
+test('only the question holder clears the pending slot', async () => {
+  const answers = [];
+  const run = harness({
+    ask: () =>
+      new Promise((resolve) => {
+        answers.push(resolve);
+      }),
+  });
+  apply(run.ctx, {});
+  const first = run.dispatch({}, REJECTED);
+  await new Promise((resolve) => {
+    setTimeout(resolve, 10);
+  });
+
+  // B and C arrive while A still holds the only question slot.
+  assert.equal(await run.dispatch({ callId: 'call-2' }, REJECTED), REJECTED);
+  assert.equal(await run.dispatch({ callId: 'call-3' }, REJECTED), REJECTED);
+  assert.equal(run.questions.length, 1, 'a turned-away rejection must not ask');
+
+  answers[0]({ answers: [{ id: REASON_ID, selected: [], custom: 'first reason' }] });
+  assert.equal(await first, REJECTED);
+
+  // The holder released the slot, so the next rejection may ask again.
+  const later = run.dispatch({ callId: 'call-4' }, REJECTED);
+  await new Promise((resolve) => {
+    setTimeout(resolve, 10);
+  });
+  assert.equal(run.questions.length, 2, 'the holder released the slot');
+  answers[1]({ answers: [{ id: REASON_ID, selected: [], custom: 'second reason' }] });
+  assert.equal(await later, REJECTED);
+  assert.equal(run.injected.length, 2);
+});
+
+test('a reason that arrives after the approval was withdrawn is not injected', async () => {
+  const controller = new AbortController();
+  const run = harness({
+    ask: () =>
+      new Promise((resolve) => {
+        setTimeout(() => {
+          // The answer lands in the same tick the turn is cancelled: too late.
+          controller.abort(new Error('turn cancelled'));
+          resolve({ answers: [{ id: REASON_ID, selected: [], custom: 'late reason' }] });
+        }, 10);
+      }),
+  });
+  apply(run.ctx, {});
+  const outcome = await run.dispatch({ signal: controller.signal }, REJECTED);
+
+  assert.equal(outcome, REJECTED);
+  assert.equal(run.questions.length, 1);
+  assert.equal(run.injected.length, 0, 'a withdrawn turn must not collect a reason');
+});
+
 test('a withdrawn approval aborts the open question', async () => {
   let asked;
   const run = harness({

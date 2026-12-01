@@ -274,6 +274,9 @@ function installReason(ctx: HostContext, config: HostConfig): void {
   ): Promise<unknown> => {
     const outcome = await next();
     if (outcome !== 'rejected') return outcome;
+    // Only the call that takes the one question slot may release it: a rejection
+    // turned away below must not clear a question it never owned.
+    let claimed = false;
     try {
       if (asking) return outcome;
       if (!flag(config.enabled, true) || !flag(config.askReason, true)) return outcome;
@@ -291,6 +294,7 @@ function installReason(ctx: HostContext, config: HostConfig): void {
 
       const toolName = typeof request.toolName === 'string' && request.toolName !== '' ? request.toolName : 'tool';
       asking = true;
+      claimed = true;
       // No deadline: a reason typed halfway is worth nothing, and the human can
       // always skip. The approval's own signal is the only withdrawal, so a
       // cancelled turn closes the card instead of leaving it open.
@@ -300,12 +304,17 @@ function installReason(ctx: HostContext, config: HostConfig): void {
         ...(request.signal === undefined ? {} : { signal: request.signal }),
       });
       const reason = reasonOf(answer);
-      if (reason !== undefined) agent.inject?.(createRejectionMessage(toolName, reason, newMessageId()));
+      // A withdrawal that landed while the answer was travelling has already
+      // cleared this turn's inbox; injecting now would park the reason for an
+      // unrelated later request.
+      if (reason !== undefined && request.signal?.aborted !== true) {
+        agent.inject?.(createRejectionMessage(toolName, reason, newMessageId()));
+      }
     } catch {
       // An absent answerer, an aborted question, a disconnect, or a bug: the
       // rejection stands unexplained, exactly as it would without this plugin.
     } finally {
-      asking = false;
+      if (claimed) asking = false;
     }
     return outcome;
   };

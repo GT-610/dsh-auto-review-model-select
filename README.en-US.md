@@ -112,8 +112,9 @@ The same fields can be set on the plugin row in `cordis.patch.yml`; the settings
 - Switching to another provider loses the review request's prompt-cache prefix, so long sessions cost more.
 - Direct Node side effects inside `run_code` programs were never covered by Auto review, and are not covered here either.
 - `retry` adds at most two more reviewer requests per reviewed call, so long sessions cost more.
-- The reason is **one extra step**, not a field inside the approval card: the approval answer vocabulary is closed, so a plugin has no channel to smuggle text through. The cost is one question per rejection, which can be skipped.
+- The reason is **one extra step**, not a field inside the approval card: the approval answer vocabulary is closed, so a plugin has no channel to smuggle text through. The cost is one question after a rejection, which can be skipped.
 - The question has no timeout: an unanswered, unskipped question holds that rejection open, and the turn with it. Cancelling the turn closes the question and settles the plain rejection.
+- Only one question is open at a time: while a reason is pending, a later rejection asks nothing and settles plainly.
 - Only tool calls carrying a `callId` are asked about. Application consent and computer-use consent have no correlated call, and their wording is not this plugin's to extend.
 - Rejections in a subagent session are not asked about: a human question must be owned by the live root session.
 - The question copy is Chinese: the Host cannot read the browser's interface language, and guessing it from the conversation would fail exactly where the answer matters, so only one language ships. It lives in `src/reason.ts` if you need it in another.

@@ -1517,6 +1517,7 @@ function installReason(ctx, config) {
 	const explain = async (request, next) => {
 		const outcome = await next();
 		if (outcome !== "rejected") return outcome;
+		let claimed = false;
 		try {
 			if (asking) return outcome;
 			if (!flag(config.enabled, true) || !flag(config.askReason, true)) return outcome;
@@ -1529,14 +1530,15 @@ function installReason(ctx, config) {
 			if (questions === void 0) return outcome;
 			const toolName = typeof request.toolName === "string" && request.toolName !== "" ? request.toolName : "tool";
 			asking = true;
+			claimed = true;
 			const reason = reasonOf(await questions.ask({
 				agent,
 				questions: [rejectionQuestion(toolName)],
 				...request.signal === void 0 ? {} : { signal: request.signal }
 			}));
-			if (reason !== void 0) agent.inject?.(createRejectionMessage(toolName, reason, newMessageId()));
+			if (reason !== void 0 && request.signal?.aborted !== true) agent.inject?.(createRejectionMessage(toolName, reason, newMessageId()));
 		} catch {} finally {
-			asking = false;
+			if (claimed) asking = false;
 		}
 		return outcome;
 	};
