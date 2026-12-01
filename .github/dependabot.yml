@@ -1,0 +1,24 @@
+# GitHub announces a deprecation of the actions a workflow pins (a major bump, a
+# runner dropping an old Node) as a warning inside the run, after it has already
+# started. These updates arrive as PRs instead, and `ci.yml` is the check that
+# decides whether the new pin still builds and tests.
+version: 2
+
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: '09:00'
+      timezone: Asia/Shanghai
+    open-pull-requests-limit: 3
+    # The three pins move together and one `ci.yml` run covers the set, so a
+    # single PR per week beats one PR per action.
+    groups:
+      actions:
+        patterns:
+          - '*'
+    commit-message:
+      # Matches the conventional prefixes the history already uses.
+      prefix: ci

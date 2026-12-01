@@ -12,15 +12,15 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # No `version` input on purpose: the action reads `packageManager` from
       # package.json, which pins pnpm exactly. The committed sourcemaps embed
       # pnpm's virtual-store layout, so a different pnpm would make the
       # artifact check below fail for reasons unrelated to the source.
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           # The floor `engines.node` names, so a regression below it fails here.
           node-version: 22.19.0
