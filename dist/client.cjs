@@ -619,10 +619,6 @@ function apply(ctx) {
 			return;
 		}
 	};
-	ctx.effect?.(() => () => {
-		cached?.dispose();
-		cached = void 0;
-	}, "auto-review-model-select: settings form");
 	const Card = (props) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Panel, {
 		t: props.t ?? fallback,
 		ctx,

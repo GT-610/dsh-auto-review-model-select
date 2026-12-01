@@ -148,7 +148,6 @@ interface FormHandle {
   getSnapshot(): FormSnapshot;
   subscribe(listener: () => void): () => void;
   set(field: string, value: unknown): Promise<boolean>;
-  dispose(): void | Promise<void>;
 }
 
 /** The `remote.session` gateway face this card uses. */
@@ -608,14 +607,6 @@ export function apply(ctx: ClientContext): void {
       return undefined;
     }
   };
-
-  ctx.effect?.(
-    () => () => {
-      void cached?.dispose();
-      cached = undefined;
-    },
-    'auto-review-model-select: settings form',
-  );
 
   const Card = (props: { t?: (key: string) => string }): ReactElement => (
     <Panel t={props.t ?? fallback} ctx={ctx} form={form()} />

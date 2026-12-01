@@ -51,7 +51,9 @@ function harness(options = {}) {
   const records = [];
   const sets = [];
   const registered = [];
+  const cleanups = [];
   let localeDicts;
+  let formDisposed = false;
   const store = snapshot(value, { writable, status });
 
   const form = {
@@ -61,7 +63,10 @@ function harness(options = {}) {
       sets.push([field, next]);
       return accept === undefined ? true : accept(field, next);
     },
-    dispose: async () => {},
+    // The provider owns this form. The card must never call this.
+    dispose: async () => {
+      formDisposed = true;
+    },
   };
 
   const ctx = {
@@ -79,7 +84,9 @@ function harness(options = {}) {
     },
     effect(execute) {
       const cleanup = execute();
-      return typeof cleanup === 'function' ? cleanup : () => {};
+      const disposer = typeof cleanup === 'function' ? cleanup : () => {};
+      cleanups.push(disposer);
+      return disposer;
     },
     locale: {
       register(ns, dicts) {
@@ -103,7 +110,17 @@ function harness(options = {}) {
     },
   };
 
-  return { ctx, records, sets, registered, dicts: () => localeDicts };
+  return {
+    ctx,
+    records,
+    sets,
+    registered,
+    dicts: () => localeDicts,
+    formDisposed: () => formDisposed,
+    dispose() {
+      for (const cleanup of cleanups.splice(0)) cleanup();
+    },
+  };
 }
 
 /** Mount the registered card with an identity-plus translator. */
@@ -170,6 +187,16 @@ test('registers the card under the bundle name with its services', async () => {
   const dicts = box.dicts();
   assert.deepEqual(Object.keys(dicts).sort(), ['de', 'en', 'es', 'fr', 'ja', 'pt', 'ru', 'zh']);
   assert.deepEqual(Object.keys(dicts.en).sort(), Object.keys(dicts.zh).sort(), 'every locale defines the same copy');
+});
+
+test('leaves the shared configuration form owned by its provider', async () => {
+  const plugin = loadPlugin();
+  const box = harness();
+  await mount(plugin, box);
+
+  box.dispose();
+
+  assert.equal(box.formDisposed(), false, 'disposing the cached form would break the next mount');
 });
 
 test('renders values from the configuration snapshot', async () => {
