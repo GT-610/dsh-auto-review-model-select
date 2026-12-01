@@ -6,7 +6,26 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-_Nothing yet._
+### Fixed
+
+- The settings card no longer disposes the provider-owned `configForms` entry
+  when the plugin unloads. DSH's `ConfigForms` owns and reuses that controller,
+  so disposing it made the card read-only after a reload.
+- The locale dictionary is now registered as an owned effect, so a reload
+  releases and re-registers it instead of logging a duplicate-locale error and
+  keeping the previous copy.
+
+### Changed
+
+- Client service wiring reads the injected `remote.session`, and the redundant
+  `ja/es/fr/de/ru/pt` aliases are gone; those locales already fall back to
+  English.
+- Removed unreachable configuration coercions and parser branches, hoisted
+  `settle`, and replaced the approval wrapper's `claimed` flag with a guard
+  before the try.
+- Tests: removed cases subsumed by broader tests, shared helpers, replaced
+  timer races, and covered usage forwarding, aborted retries, unknown chunks,
+  the real Config schema, and the card's unloaded, read-only, and error states.
 
 ## [0.2.0] - 2026-12-01
 

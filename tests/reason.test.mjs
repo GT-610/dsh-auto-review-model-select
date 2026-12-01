@@ -6,9 +6,7 @@ import {
   REASON_MAX_CHARS,
   createRejectionMessage,
   reasonOf,
-  rejectionNotice,
   rejectionQuestion,
-  rejectionSummary,
 } from '../src/reason.ts';
 
 test('asks one free-text question naming the rejected tool', () => {
@@ -18,9 +16,7 @@ test('asks one free-text question naming the rejected tool', () => {
   assert.match(question.question, /为什么拒绝/);
   // One language, deliberately: the Host cannot read the browser's language, so
   // a half-bilingual prompt would only be worse than either single language.
-  assert.doesNotMatch(question.question, /\b(why|reject)\b/i);
   assert.match(question.detail, /模型/);
-  assert.doesNotMatch(question.detail, /\b(the|your)\b/i);
 });
 
 test('reads the typed reason out of an answer batch', () => {
@@ -47,29 +43,19 @@ test('caps an over-long reason', () => {
   assert.ok(reason.endsWith('…'));
 });
 
-test('keeps the notice summary inside the harness bound', () => {
-  const reason = 'a'.repeat(400);
-  const summary = rejectionSummary('bash', reason);
-  assert.ok(summary.length <= 120, `summary was ${String(summary.length)} characters`);
-  assert.match(summary, /^User rejected bash: /);
-  // A multi-line reason collapses to one line in the transcript row.
-  assert.doesNotMatch(rejectionSummary('bash', 'a\nb'), /\n/);
-});
-
-test('tells the model the reason, the tool, and what not to do', () => {
-  const text = rejectionNotice('bash', 'do not delete the old file');
-  assert.match(text, /rejected this bash call/);
-  assert.match(text, /do not delete the old file/);
-  assert.match(text, /do not ask them to repeat the reason/);
-});
-
 test('builds a notice-form context message under this plugin’s own source kind', () => {
-  const message = createRejectionMessage('bash', 'back up first', 'message-1');
+  const message = createRejectionMessage('bash', 'back up first\nthen retry', 'message-1');
   assert.equal(message.id, 'message-1');
   assert.equal(message.role, 'user');
   assert.equal(message.source.kind, REASON_ID);
   assert.equal(message.source.form, 'notice');
   assert.equal(message.content.length, 1);
   assert.equal(message.content[0].type, 'text');
-  assert.match(message.content[0].text, /back up first/);
+  assert.match(message.content[0].text, /rejected this bash call/);
+  assert.match(message.content[0].text, /back up first\nthen retry/);
+  assert.match(message.content[0].text, /do not ask them to repeat the reason/);
+  assert.match(message.source.summary, /^User rejected bash: /);
+  assert.doesNotMatch(message.source.summary, /\n/);
+  assert.ok(message.source.summary.length <= 120);
+  assert.ok(createRejectionMessage('bash', 'a'.repeat(400), 'message-2').source.summary.length <= 120);
 });

@@ -47,11 +47,14 @@ function snapshot(value = {}, { writable = true, status = 'ready' } = {}) {
  * @param options - snapshot overrides, catalog Remote, and write acceptance.
  */
 function harness(options = {}) {
-  const { value = {}, writable = true, status = 'ready', remote, accept } = options;
+  const { value = {}, writable = true, status = 'ready', remote, accept, noForm = false } = options;
   const records = [];
   const sets = [];
   const registered = [];
+  const cleanups = [];
   let localeDicts;
+  let localeDisposed = false;
+  let formDisposed = false;
   const store = snapshot(value, { writable, status });
 
   const form = {
@@ -61,12 +64,15 @@ function harness(options = {}) {
       sets.push([field, next]);
       return accept === undefined ? true : accept(field, next);
     },
-    dispose: async () => {},
+    // The provider owns this form. The card must never call this.
+    dispose: async () => {
+      formDisposed = true;
+    },
   };
 
   const ctx = {
     get(name) {
-      if (name === 'configForms') {
+      if (name === 'configForms' && !noForm) {
         return {
           get: (id) => {
             records.push(['form', id]);
@@ -79,13 +85,17 @@ function harness(options = {}) {
     },
     effect(execute) {
       const cleanup = execute();
-      return typeof cleanup === 'function' ? cleanup : () => {};
+      const disposer = typeof cleanup === 'function' ? cleanup : () => {};
+      cleanups.push(disposer);
+      return disposer;
     },
     locale: {
       register(ns, dicts) {
         localeDicts = dicts;
         records.push(['locale', ns]);
-        return () => {};
+        return () => {
+          localeDisposed = true;
+        };
       },
       bind: () => (key) => key,
     },
@@ -103,7 +113,33 @@ function harness(options = {}) {
     },
   };
 
-  return { ctx, records, sets, registered, dicts: () => localeDicts };
+  return {
+    ctx,
+    records,
+    sets,
+    registered,
+    dicts: () => localeDicts,
+    localeDisposed: () => localeDisposed,
+    formDisposed: () => formDisposed,
+    dispose() {
+      for (const cleanup of cleanups.splice(0)) cleanup();
+    },
+  };
+}
+
+/** A two-provider catalog used by the provider-switch tests. */
+function twoProviderCatalog() {
+  return {
+    modelCatalog: async () => ({
+      ok: true,
+      value: {
+        groups: [
+          { id: 'prov-a', name: 'A', models: [{ id: 'model-a', name: 'MA' }] },
+          { id: 'prov-b', name: 'B', models: [{ id: 'model-b', name: 'MB' }] },
+        ],
+      },
+    }),
+  };
 }
 
 /** Mount the registered card with an identity-plus translator. */
@@ -154,7 +190,7 @@ function checkboxByLabel(tree, label) {
 test('registers the card under the bundle name with its services', async () => {
   const plugin = loadPlugin();
   assert.ok(Array.isArray(plugin.inject));
-  assert.deepEqual([...plugin.inject], ['slots', 'locale', 'configForms', 'remote']);
+  assert.deepEqual([...plugin.inject], ['slots', 'locale', 'configForms', 'remote.session']);
 
   const box = harness();
   plugin.apply(box.ctx);
@@ -168,8 +204,28 @@ test('registers the card under the bundle name with its services', async () => {
   assert.deepEqual(recordsOf(box, 'form'), [['form', 'dsh-auto-review-model-select']]);
 
   const dicts = box.dicts();
-  assert.deepEqual(Object.keys(dicts).sort(), ['de', 'en', 'es', 'fr', 'ja', 'pt', 'ru', 'zh']);
-  assert.deepEqual(Object.keys(dicts.en).sort(), Object.keys(dicts.zh).sort(), 'every locale defines the same copy');
+  assert.deepEqual(Object.keys(dicts).toSorted(), ['en', 'zh']);
+  assert.deepEqual(Object.keys(dicts.en).toSorted(), Object.keys(dicts.zh).toSorted(), 'every locale defines the same copy');
+});
+
+test('owns the locale dictionary registration', () => {
+  const plugin = loadPlugin();
+  const box = harness();
+  plugin.apply(box.ctx);
+
+  box.dispose();
+
+  assert.equal(box.localeDisposed(), true, 'the dictionary must be released with the plugin');
+});
+
+test('leaves the shared configuration form owned by its provider', async () => {
+  const plugin = loadPlugin();
+  const box = harness();
+  await mount(plugin, box);
+
+  box.dispose();
+
+  assert.equal(box.formDisposed(), false, 'disposing the cached form would break the next mount');
 });
 
 test('renders values from the configuration snapshot', async () => {
@@ -265,17 +321,7 @@ test('keeps the model when the provider write is refused', async () => {
   const box = harness({
     value: { provider: 'prov-a', model: 'model-a' },
     accept: (field) => field !== 'provider',
-    remote: {
-      modelCatalog: async () => ({
-        ok: true,
-        value: {
-          groups: [
-            { id: 'prov-a', name: 'A', models: [{ id: 'model-a', name: 'MA' }] },
-            { id: 'prov-b', name: 'B', models: [{ id: 'model-b', name: 'MB' }] },
-          ],
-        },
-      }),
-    },
+    remote: twoProviderCatalog(),
   });
   const tree = await mount(plugin, box);
 
@@ -290,17 +336,7 @@ test('clears the model when the new provider does not serve it', async () => {
   const plugin = loadPlugin();
   const box = harness({
     value: { provider: 'prov-a', model: 'model-a' },
-    remote: {
-      modelCatalog: async () => ({
-        ok: true,
-        value: {
-          groups: [
-            { id: 'prov-a', name: 'A', models: [{ id: 'model-a', name: 'MA' }] },
-            { id: 'prov-b', name: 'B', models: [{ id: 'model-b', name: 'MB' }] },
-          ],
-        },
-      }),
-    },
+    remote: twoProviderCatalog(),
   });
   const tree = await mount(plugin, box);
 
@@ -339,6 +375,100 @@ test('reloads the catalog after a failed read', async () => {
 
   assert.equal(calls, 2);
   assert.ok(selectByLabel(tree, 't:provider'), 'the second read switches to selects');
+});
+
+test('renders the loading and unavailable states', async () => {
+  const plugin = loadPlugin();
+
+  const loading = await mount(plugin, harness({ status: 'loading' }));
+  assert.match(textOf(loading.toJSON()), /t:loading/);
+
+  const unavailable = await mount(plugin, harness({ status: 'unavailable' }));
+  assert.match(textOf(unavailable.toJSON()), /t:unavailable/);
+
+  const noForm = await mount(plugin, harness({ noForm: true }));
+  assert.match(textOf(noForm.toJSON()), /t:unavailable/);
+});
+
+test('renders the read-only hint and disables the controls', async () => {
+  const plugin = loadPlugin();
+  const tree = await mount(plugin, harness({ writable: false }));
+
+  assert.match(textOf(tree.toJSON()), /t:writableHint/);
+  assert.equal(checkboxByLabel(tree, 't:enabled').props.disabled, true);
+});
+
+test('commits a free-text field on Enter', async () => {
+  const plugin = loadPlugin();
+  const box = harness({ value: { provider: 'prov-a' } });
+  const tree = await mount(plugin, box);
+
+  const provider = inputsOfType(tree, 'text')[0];
+  await act(async () => {
+    provider.props.onChange({ target: { value: 'prov-b' } });
+  });
+  await act(async () => {
+    provider.props.onKeyDown({ key: 'Enter', preventDefault() {} });
+  });
+
+  assert.deepEqual(box.sets, [['provider', 'prov-b']]);
+});
+
+test('renders the reasoning efforts of the selected model', async () => {
+  const plugin = loadPlugin();
+  const box = harness({
+    value: { provider: 'prov-a', model: 'model-a' },
+    remote: {
+      modelCatalog: async () => ({
+        ok: true,
+        value: {
+          groups: [{
+            id: 'prov-a',
+            name: 'A',
+            models: [{
+              id: 'model-a',
+              name: 'MA',
+              reasoning: { efforts: [{ id: 'high', name: 'High' }, { id: 'low', name: 'Low' }] },
+            }],
+          }],
+        },
+      }),
+    },
+  });
+  const tree = await mount(plugin, box);
+
+  const effort = selectByLabel(tree, 't:effort');
+  assert.ok(effort, 'a selected model with efforts offers the select');
+  assert.deepEqual(
+    effort.findAll((node) => node.type === 'option').map((node) => node.props.value),
+    ['', 'high', 'low'],
+  );
+  await act(async () => {
+    effort.props.onChange({ target: { value: 'high' } });
+  });
+  assert.deepEqual(box.sets, [['reasoningEffort', 'high']]);
+});
+
+test('surfaces a refused catalog read', async () => {
+  const plugin = loadPlugin();
+  const tree = await mount(plugin, harness({
+    remote: { modelCatalog: async () => ({ ok: false, error: { message: 'catalog down' } }) },
+  }));
+
+  assert.match(textOf(tree.toJSON()), /catalog down/);
+  assert.equal(selectByLabel(tree, 't:provider'), undefined, 'a refused catalog keeps the free-text fields');
+});
+
+test('surfaces a form write error', async () => {
+  const plugin = loadPlugin();
+  const box = harness({ accept: () => { throw new Error('boom'); } });
+  const tree = await mount(plugin, box);
+
+  await act(async () => {
+    checkboxByLabel(tree, 't:repair').props.onChange({ target: { checked: false } });
+  });
+
+  assert.match(textOf(tree.toJSON()), /boom/);
 });
 
 /** The record rows of one kind. */

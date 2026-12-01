@@ -107,7 +107,7 @@ export function reasonOf(answer: unknown): string | undefined {
   const items = (answer as { answers?: unknown }).answers;
   if (!Array.isArray(items)) return undefined;
   const item = items.find((candidate) => (candidate as { id?: unknown } | null)?.id === REASON_ID);
-  if (item === undefined || item === null || typeof item !== 'object') return undefined;
+  if (item === undefined || typeof item !== 'object') return undefined;
   const custom = (item as { custom?: unknown }).custom;
   if (typeof custom !== 'string') return undefined;
   const text = clean(custom);
@@ -121,7 +121,7 @@ export function reasonOf(answer: unknown): string | undefined {
  * @param reason - the human's reason.
  * @returns a summary within the harness bound.
  */
-export function rejectionSummary(toolName: string, reason: string): string {
+function rejectionSummary(toolName: string, reason: string): string {
   const single = reason.replace(/\s+/g, ' ').trim();
   return clamp(`User rejected ${toolName}: ${single}`, SUMMARY_MAX_CHARS);
 }
@@ -139,7 +139,7 @@ export function rejectionSummary(toolName: string, reason: string): string {
  * @param reason - the human's reason, verbatim.
  * @returns the text block content.
  */
-export function rejectionNotice(toolName: string, reason: string): string {
+function rejectionNotice(toolName: string, reason: string): string {
   return [
     `The user rejected this ${toolName} call and wrote the reason below.`,
     '',

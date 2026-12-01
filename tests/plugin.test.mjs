@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { apply } from '../src/index.ts';
+import { apply, Config } from '../src/index.ts';
+import { drain } from './helpers.mjs';
 
 /** Build the chunk list one reviewer attempt streams. */
 function attempt(reply, reason = { kind: 'stop' }) {
@@ -9,13 +10,6 @@ function attempt(reply, reason = { kind: 'stop' }) {
     { type: 'text-delta', index: 0, text: reply },
     { type: 'finish', reason },
   ];
-}
-
-/** Collect a chunk stream into an array. */
-async function drain(stream) {
-  const chunks = [];
-  for await (const chunk of stream) chunks.push(chunk);
-  return chunks;
 }
 
 /**
@@ -253,6 +247,28 @@ test('reads a volatile configuration handle on every review', async () => {
       ['cheap-provider', 'small-model', 'high'],
     ],
   );
+});
+
+test('accepts the schema-produced volatile configuration', async () => {
+  const seen = [];
+  const { ctx, dispatch } = harness((options) => {
+    seen.push(options);
+    return (async function* raw() {
+      yield { type: 'text-delta', index: 0, text: '{"risk":"low","decision":"allow"}' };
+      yield { type: 'finish', reason: { kind: 'stop' } };
+    })();
+  });
+  const defaults = Config({});
+  assert.equal(defaults.retry.get(), 1);
+  assert.equal(defaults.fallback.get(), 'deny');
+  assert.equal(defaults.askReason.get(), true);
+
+  apply(ctx, Config({ provider: 'cheap-provider', model: 'small-model', hint: false }));
+  await drain(dispatch(reviewRequest()));
+
+  assert.equal(seen[0].provider, 'cheap-provider');
+  assert.equal(seen[0].model, 'small-model');
+  assert.equal(seen[0].system, 'REVIEW_POLICY');
 });
 
 test('follows the main model when only one side of the route is set', async () => {

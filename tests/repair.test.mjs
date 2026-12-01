@@ -4,21 +4,9 @@ import test from 'node:test';
 import {
   canonicalize,
   createReviewStream,
-  fallbackDecision,
   parseDecisionLoose,
 } from '../src/repair.ts';
-
-/** Collect every chunk one review stream emits. */
-async function drain(stream) {
-  const collected = [];
-  for await (const chunk of stream) collected.push(chunk);
-  return collected;
-}
-
-/** Turn a list of chunks into an async iterable, like an adapter stream. */
-async function* chunks(list) {
-  for (const chunk of list) yield chunk;
-}
+import { chunks, drain } from './helpers.mjs';
 
 /** Build the single text block one repaired stream must end with. */
 function textOf(output) {
@@ -94,13 +82,6 @@ test('rejects an object without a legal enum pair', () => {
 test('finds objects embedded after a JSON array wrapper', () => {
   const result = parseDecisionLoose('[{"risk":"low","decision":"allow"}]');
   assert.deepEqual(result.decision, { risk: 'low', decision: 'allow' });
-});
-
-test('the fallback is a legal fail-closed decision', () => {
-  const decision = fallbackDecision('empty output');
-  assert.equal(decision.risk, 'medium');
-  assert.equal(decision.decision, 'deny');
-  assert.match(decision.reason, /empty output/);
 });
 
 test('repairs a prose reply into one text block and a stop finish', async () => {
@@ -224,6 +205,39 @@ test('leaves an abort untouched even under the deny fallback', async () => {
   const upstream = chunks([{ type: 'finish', reason: { kind: 'aborted' } }]);
   const output = await drain(createReviewStream(upstream, { fallback: 'deny' }));
   assert.deepEqual(output, [{ type: 'finish', reason: { kind: 'aborted' } }]);
+});
+
+test('forwards usage chunks before the decision', async () => {
+  const usage = { inputTokens: 3, outputTokens: 1 };
+  const output = await drain(createReviewStream(chunks([
+    { type: 'usage', usage },
+    { type: 'text-delta', index: 0, text: '{"risk":"medium","decision":"allow"}' },
+    { type: 'finish', reason: { kind: 'stop' } },
+  ])));
+  assert.deepEqual(output[0], { type: 'usage', usage });
+  assert.equal(JSON.parse(textOf(output)).decision, 'allow');
+});
+
+test('passes an aborted retry through untouched', async () => {
+  const output = await drain(createReviewStream(
+    chunks([{ type: 'text-delta', index: 0, text: 'no decision' }, { type: 'finish', reason: { kind: 'stop' } }]),
+    {
+      retry: 1,
+      fallback: 'deny',
+      attempt: async () => chunks([{ type: 'finish', reason: { kind: 'aborted' } }]),
+    },
+  ));
+  assert.deepEqual(output, [{ type: 'finish', reason: { kind: 'aborted' } }]);
+});
+
+test('drops a chunk type it does not understand', async () => {
+  const output = await drain(createReviewStream(chunks([
+    { type: 'future-chunk', payload: 1 },
+    { type: 'text-delta', index: 0, text: '{"risk":"low","decision":"allow"}' },
+    { type: 'finish', reason: { kind: 'stop' } },
+  ])));
+  assert.equal(output.some((chunk) => chunk.type === 'future-chunk'), false);
+  assert.equal(JSON.parse(textOf(output)).decision, 'allow');
 });
 
 test('degrades a provider error raised by the retry attempt', async () => {

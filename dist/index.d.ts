@@ -421,6 +421,7 @@ interface ScopedHostContext {
   on(event: 'approval/request', listener: (request: ApprovalRequestLike, next: () => Promise<unknown>) => Promise<unknown>, options?: {
     prepend?: boolean;
   }): () => void;
+  userQuestions: UserQuestionsLike;
 }
 /** The Host context surface this plugin uses. */
 interface HostContext {
@@ -428,7 +429,6 @@ interface HostContext {
   on(event: 'llm/stream', listener: (options: GenerateOptions, next: () => AsyncIterable<Chunk>) => AsyncIterable<Chunk>): () => void;
   /** Start a child scope that waits for the named services. */
   inject(deps: string[], callback: (scope: ScopedHostContext) => void): unknown;
-  get(name: string): unknown;
   llm: {
     stream(options: GenerateOptions): AsyncIterable<Chunk>;
   };

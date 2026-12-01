@@ -102,12 +102,6 @@ const zh: Record<string, string> = {
 const DICTS: Record<string, Record<string, string>> = {
   en,
   zh,
-  ja: en,
-  es: en,
-  fr: en,
-  de: en,
-  ru: en,
-  pt: en,
 };
 
 /** One model in the Host catalog. */
@@ -148,7 +142,6 @@ interface FormHandle {
   getSnapshot(): FormSnapshot;
   subscribe(listener: () => void): () => void;
   set(field: string, value: unknown): Promise<boolean>;
-  dispose(): void | Promise<void>;
 }
 
 /** The `remote.session` gateway face this card uses. */
@@ -159,7 +152,7 @@ interface RemoteSession {
 /** The Client context surface this plugin uses. */
 export interface ClientContext {
   get(name: string): unknown;
-  effect?(execute: () => void | (() => void), label?: string): void;
+  effect(execute: () => void | (() => void), label?: string): void;
   slots: {
     inject(key: string, callback: () => () => void): () => void;
     register(options: { name: string; key: string; locale?: string }, component: unknown): () => void;
@@ -518,22 +511,10 @@ function Panel({ t, ctx, form }: PanelProps): ReactElement {
 
 const EMPTY_SNAPSHOT: FormSnapshot = { status: 'unavailable' };
 
-/** Resolve the `remote.session` gateway lazily, tolerating either service shape. */
+/** Resolve the injected `remote.session` gateway. */
 function remoteSession(ctx: ClientContext): RemoteSession | undefined {
-  for (const name of ['remote.session', 'remote']) {
-    let candidate: unknown;
-    try {
-      candidate = ctx.get(name);
-    } catch {
-      candidate = undefined;
-    }
-    if (candidate === undefined || candidate === null) continue;
-    const session = (candidate as { session?: unknown }).session ?? candidate;
-    if (typeof (session as RemoteSession | undefined)?.modelCatalog === 'function') {
-      return session as RemoteSession;
-    }
-  }
-  return undefined;
+  const session = ctx.get('remote.session') as RemoteSession | undefined;
+  return typeof session?.modelCatalog === 'function' ? session : undefined;
 }
 
 /** A text field that commits on blur or Enter, not on every keystroke. */
@@ -568,7 +549,7 @@ function TextInput(props: {
 }
 
 /** Register the card when the plugin loads. */
-export const inject = ['slots', 'locale', 'configForms', 'remote'] as const;
+export const inject = ['slots', 'locale', 'configForms', 'remote.session'] as const;
 
 /**
  * Install the settings card.
@@ -576,46 +557,26 @@ export const inject = ['slots', 'locale', 'configForms', 'remote'] as const;
  */
 export function apply(ctx: ClientContext): void {
   // Localization is a convenience: a refusal here must never cost the card.
-  try {
-    ctx.locale.register(NS, DICTS);
-  } catch (error) {
-    console.warn('[dsh-auto-review-model-select] locale registration failed', error);
-  }
-  let fallback: (key: string) => string = (key) => en[key] ?? key;
-  try {
-    fallback = ctx.locale.bind(NS);
-  } catch (error) {
-    console.warn('[dsh-auto-review-model-select] locale bind failed', error);
-  }
+  ctx.effect(() => {
+    try {
+      return ctx.locale.register(NS, DICTS);
+    } catch (error) {
+      console.warn('[dsh-auto-review-model-select] locale registration failed', error);
+      return () => {};
+    }
+  }, 'auto-review-model-select: locale dictionary');
 
+  const fallback = ctx.locale.bind(NS);
   let cached: FormHandle | undefined;
 
   /** Resolve the entry's form once the settings service and namespace exist. */
   const form = (): FormHandle | undefined => {
     if (cached !== undefined) return cached;
-    let service: unknown;
-    try {
-      service = ctx.get('configForms');
-    } catch {
-      service = undefined;
-    }
-    const get = (service as { get?: (id: string) => FormHandle } | undefined)?.get;
-    if (typeof get !== 'function') return undefined;
-    try {
-      cached = get.call(service, NS);
-      return cached;
-    } catch {
-      return undefined;
-    }
+    const service = ctx.get('configForms') as { get?: (id: string) => FormHandle } | undefined;
+    if (typeof service?.get !== 'function') return undefined;
+    cached = service.get(NS);
+    return cached;
   };
-
-  ctx.effect?.(
-    () => () => {
-      void cached?.dispose();
-      cached = undefined;
-    },
-    'auto-review-model-select: settings form',
-  );
 
   const Card = (props: { t?: (key: string) => string }): ReactElement => (
     <Panel t={props.t ?? fallback} ctx={ctx} form={form()} />

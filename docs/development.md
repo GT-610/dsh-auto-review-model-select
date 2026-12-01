@@ -18,12 +18,13 @@ rather than the build.
 typecheck, lint, tests, the bundle-purity or locale checks publishes nothing.
 `npm pack --dry-run` lists exactly the files `files` lets through.
 
-### The first release is manual
+### The first release was manual (0.2.0)
 
-`0.2.0` is the first version on npm, and a tag cannot bootstrap a package that
+`0.2.0` was the first version on npm, and a tag cannot bootstrap a package that
 does not exist yet — trusted publishing is configured against a registry entry.
-Publish it by hand, then push the tag; the workflow finds the version already on
-the registry and exits without publishing:
+It was published by hand; the tag workflow then found the version already on the
+registry and exited without publishing. These are the bootstrap commands, kept
+for the record:
 
 ```sh
 pnpm check
