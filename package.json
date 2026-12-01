@@ -1,14 +1,15 @@
 {
   "name": "dsh-auto-review-model-select",
-  "version": "0.1.1",
-  "description": "Route DeepSeek Harness Auto review to a chosen model and normalize its decision output.",
+  "version": "0.2.0",
+  "description": "Route DeepSeek Harness Auto review to a chosen model, normalize its decision output, and let a rejection carry a reason.",
   "keywords": [
     "dsh",
     "dsh-plugin",
     "deepseek-harness",
     "auto-review",
     "model",
-    "approval"
+    "approval",
+    "rejection"
   ],
   "homepage": "https://github.com/GT-610/dsh-auto-review-model-select#readme",
   "repository": {

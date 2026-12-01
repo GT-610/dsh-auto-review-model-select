@@ -1211,9 +1211,152 @@ function createReviewStream(upstream, options = {}) {
 		yield* settle(parsed.decision, highest);
 	})();
 }
+// src/reason.ts
+/**
+* Rejection-reason capture for the approval seam.
+*
+* The approval vocabulary is closed: an answerer returns `allowed-once`,
+* `rejected`, `cancelled`, or `unavailable`, and `dsh-tools` turns `rejected`
+* into the model-visible error `the user rejected tool "<name>"`. No field
+* carries a sentence, so a rejection reaches the model as a bare "no" and the
+* next step is a guess about why.
+*
+* This module builds the pieces that recover the missing sentence: the
+* follow-up question the Host asks a human after a rejection, the reason it
+* reads back out of the answer batch, and the context message it injects into
+* the agent's next step. Everything here is data in, data out — no Cordis, no
+* timers, no model — so the wording and the answer reading are unit-testable.
+*
+* The module is package-internal: the package exports only `index.ts`, so the
+* symbols here are exported for the unit tests, not for consumers.
+*
+* @module dsh-auto-review-model-select/reason
+*/
+/**
+* Producer identity of a rejection reason. It doubles as the injected context's
+* source kind and as the question id the answer batch echoes back: the two
+* namespaces are unrelated, and one value keeps `grep` over a session log simple.
+*/
+const REASON_ID = "rejection-reason";
+/** Longest user-supplied reason carried into the model-facing notice. */
+const REASON_MAX_CHARS = 1200;
+/**
+* Longest notice account. The harness bounds a `notice` summary so a durable
+* one-line row stays one line; callers passing more get it ellipsized anyway,
+* and matching the bound here keeps the stored value equal to the rendered one.
+*/
+const SUMMARY_MAX_CHARS = 120;
+/**
+* Build the question shown right after a tool call is rejected.
+*
+* The copy is Chinese only: the Host has no access to the browser's language
+* preference, and guessing it from the conversation would be a heuristic that
+* fails exactly where it matters. One language is honest about that; the text
+* lives in this one place for anyone who needs it in another.
+*
+* @param toolName - tool whose call was rejected.
+* @returns the single question the answer batch carries.
+*/
+function rejectionQuestion(toolName) {
+	return {
+		id: REASON_ID,
+		question: `为什么拒绝这次 ${toolName} 调用？（可留空跳过）`,
+		detail: "你的理由会进入模型下一步的上下文，而不是让模型猜你的意图。"
+	};
+}
+/** Cut one reason to the stored bound, keeping the ellipsis inside it. */
+function clamp(text, max) {
+	return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+}
+/** Normalize free text: one line-break form, no control characters from a paste. */
+function clean(text) {
+	return text.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "").replace(/\r\n?/g, "\n").trim();
+}
+/**
+* Read the human's typed reason out of one answer batch.
+*
+* The question offers no options, so the answer is the batch's `custom` text
+* for this question id; an empty or skipped answer, a malformed batch, and a
+* batch naming another question all count as "no reason".
+*
+* @param answer - the value the asker resolved with.
+* @returns the typed reason, or `undefined` when the human skipped.
+*/
+function reasonOf(answer) {
+	if (answer === null || typeof answer !== "object") return void 0;
+	const items = answer.answers;
+	if (!Array.isArray(items)) return void 0;
+	const item = items.find((candidate) => candidate?.id === REASON_ID);
+	if (item === void 0 || item === null || typeof item !== "object") return void 0;
+	const custom = item.custom;
+	if (typeof custom !== "string") return void 0;
+	const text = clean(custom);
+	if (text === "") return void 0;
+	return clamp(text, REASON_MAX_CHARS);
+}
+/**
+* Build the one-line account recorded with the injected context.
+* @param toolName - rejected tool.
+* @param reason - the human's reason.
+* @returns a summary within the harness bound.
+*/
+function rejectionSummary(toolName, reason) {
+	return clamp(`User rejected ${toolName}: ${reason.replace(/\s+/g, " ").trim()}`, SUMMARY_MAX_CHARS);
+}
+/**
+* Build the model-facing text of one rejection reason.
+*
+* The tool error the gate produces already says the call was rejected, so this
+* text spends its tokens on the part the error cannot carry: the reason, and
+* what to do with it. It explicitly tells the model not to retry the rejected
+* action and not to ask for the reason again, because both are the failure
+* modes a bare rejection invites.
+*
+* @param toolName - rejected tool.
+* @param reason - the human's reason, verbatim.
+* @returns the text block content.
+*/
+function rejectionNotice(toolName, reason) {
+	return [
+		`The user rejected this ${toolName} call and wrote the reason below.`,
+		"",
+		reason,
+		"",
+		"Treat it as their guidance for the rest of this turn: change the approach instead of retrying the rejected action,",
+		"and do not ask them to repeat the reason."
+	].join("\n");
+}
+/**
+* Build the context message injected into the agent's next step.
+*
+* The source is this plugin's own kind and a `notice` form: one thing just
+* happened, it supersedes nothing, and the harness records it as model-facing
+* context rather than as a user turn that could start a new request.
+*
+* @param toolName - rejected tool.
+* @param reason - the human's reason.
+* @param id - fresh message identity.
+* @returns the message handed to `agent.inject()`.
+*/
+function createRejectionMessage(toolName, reason, id) {
+	return {
+		id,
+		role: "user",
+		content: [{
+			type: "text",
+			text: rejectionNotice(toolName, reason)
+		}],
+		source: {
+			kind: REASON_ID,
+			form: "notice",
+			summary: rejectionSummary(toolName, reason)
+		}
+	};
+}
 // src/index.ts
 /**
-* Auto review model selection and output repair for DeepSeek Harness.
+* Auto review model selection, output repair, and rejection reasons for
+* DeepSeek Harness.
 *
 * The shipped Auto review gate decides the reviewer route from the Session's
 * latest `request/header`, so the reviewer always inherits the main model, and
@@ -1230,6 +1373,12 @@ function createReviewStream(upstream, options = {}) {
 *   degrades to an approval prompt instead of a hard failure. A reviewer that
 *   never answered — a quota, a dropped connection — settles the same way.
 *
+* It also wraps the approval seam so a human "no" can carry a reason. The
+* approval vocabulary is closed, so the reason cannot ride the answer; instead
+* the plugin asks one follow-up question after a rejection and injects the
+* answer into the agent's next step, where the model reads it next to the tool
+* error instead of guessing. See `./reason.ts`.
+*
 * Every knob is optional; with no configuration the plugin only repairs output
 * and keeps the main model as the reviewer.
 *
@@ -1237,7 +1386,7 @@ function createReviewStream(upstream, options = {}) {
 */
 /** Cordis plugin name used by Loader diagnostics. */
 const name = "auto-review-model-select";
-/** Only the LLM service is required. */
+/** Only the LLM service is required; the approval seam is used opportunistically. */
 const inject = ["llm"];
 /**
 * Model routes already dispatched by this plugin. A review request we created
@@ -1284,6 +1433,15 @@ function text(value) {
 * @param config - the row's configuration.
 */
 function apply(ctx, config = {}) {
+	installReview(ctx, config);
+	installReason(ctx, config);
+}
+/**
+* Rewrite the reviewer route and normalize its decision stream.
+* @param ctx - calling plugin context.
+* @param config - the row's configuration.
+*/
+function installReview(ctx, config) {
 	const route = () => {
 		const provider = text(config.provider);
 		const model = text(config.model);
@@ -1334,6 +1492,68 @@ function apply(ctx, config = {}) {
 	}), "auto-review-model-select: review route and repair");
 }
 /**
+* Ask one question after a rejection and inject the answer.
+*
+* The listener is registered with `prepend`, so it wraps every other answerer —
+* including the browser card that produces the human outcome — and sees the
+* rejection before `dsh-tools` turns it into a bare tool error. Asking happens
+* before that error is produced, which is what puts the reason in the same next
+* step the model reads the error in.
+*
+* A rejection with no answer, a skipped question, a withdrawn approval, a
+* subagent caller, or an absent question channel all settle exactly as the
+* plain rejection would: the feature adds an explanation when one exists and
+* never withholds or reshapes the decision itself. The question has no
+* deadline — a half-typed reason is worth nothing — so a cancelled turn, not
+* the clock, is what closes an unanswered card.
+*
+* @param ctx - calling plugin context.
+* @param config - the row's configuration.
+*/
+function installReason(ctx, config) {
+	/** One question at a time: the composer seat holds one pending request. */
+	let asking = false;
+	/** Wrap one decision: a rejection may gain a reason, nothing else changes. */
+	const explain = async (request, next) => {
+		const outcome = await next();
+		if (outcome !== "rejected") return outcome;
+		try {
+			if (asking) return outcome;
+			if (!flag(config.enabled, true) || !flag(config.askReason, true)) return outcome;
+			if (request === null || typeof request !== "object") return outcome;
+			const agent = request.agent;
+			if (typeof request.callId !== "string" || agent === void 0) return outcome;
+			if (agent.session?.header?.origin === "subagent") return outcome;
+			if (typeof agent.inject !== "function") return outcome;
+			const questions = serviceOf(ctx, "userQuestions");
+			if (questions === void 0) return outcome;
+			const toolName = typeof request.toolName === "string" && request.toolName !== "" ? request.toolName : "tool";
+			asking = true;
+			const reason = reasonOf(await questions.ask({
+				agent,
+				questions: [rejectionQuestion(toolName)],
+				...request.signal === void 0 ? {} : { signal: request.signal }
+			}));
+			if (reason !== void 0) agent.inject?.(createRejectionMessage(toolName, reason, newMessageId()));
+		} catch {} finally {
+			asking = false;
+		}
+		return outcome;
+	};
+	ctx.inject(["userQuestions"], (scope) => {
+		scope.effect(() => scope.on("approval/request", (request, next) => explain(request, next), { prepend: true }), "auto-review-model-select: rejection reason");
+	});
+}
+/** Resolve one optional service from the context, tolerating its absence. */
+function serviceOf(ctx, name) {
+	const service = ctx.get(name);
+	return service === null || service === void 0 ? void 0 : service;
+}
+/** Mint one message identity for an injected context message. */
+function newMessageId() {
+	return crypto.randomUUID();
+}
+/**
 * Configuration schema. Volatile fields update in place, so a settings change
 * applies to the next reviewed call without restarting the plugin.
 */
@@ -1345,7 +1565,8 @@ const Config = Schema.object({
 	hint: Schema.boolean().default(true).volatile(),
 	repair: Schema.boolean().default(true).volatile(),
 	retry: Schema.number().default(1).volatile(),
-	fallback: Schema.string().default("deny").volatile()
+	fallback: Schema.string().default("deny").volatile(),
+	askReason: Schema.boolean().default(true).volatile()
 });
 export { Config, apply, inject, name };
 

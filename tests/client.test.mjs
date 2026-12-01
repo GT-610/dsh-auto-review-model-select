@@ -145,6 +145,12 @@ function inputsOfType(tree, type) {
   return findAll(tree, (node) => node.type === 'input' && node.props.type === type);
 }
 
+/** The one checkbox whose wrapping label reads as this translator key. */
+function checkboxByLabel(tree, label) {
+  const row = findAll(tree, (node) => node.type === 'label' && textOf(node) === label)[0];
+  return row === undefined ? undefined : row.findAll((node) => node.type === 'input')[0];
+}
+
 test('registers the card under the bundle name with its services', async () => {
   const plugin = loadPlugin();
   assert.ok(Array.isArray(plugin.inject));
@@ -185,12 +191,26 @@ test('renders values from the configuration snapshot', async () => {
   const [provider, model] = inputsOfType(tree, 'text');
   assert.equal(provider.props.value, 'main-provider');
   assert.equal(model.props.value, 'main-model');
-  const checkboxes = inputsOfType(tree, 'checkbox');
-  assert.equal(checkboxes[0].props.checked, false, 'the plugin is switched off');
-  assert.equal(checkboxes[1].props.checked, false, 'repair is off');
-  assert.equal(checkboxes[2].props.checked, true, 'hint is on');
+  assert.equal(checkboxByLabel(tree, 't:enabled').props.checked, false, 'the plugin is switched off');
+  assert.equal(checkboxByLabel(tree, 't:repair').props.checked, false, 'repair is off');
+  assert.equal(checkboxByLabel(tree, 't:hint').props.checked, true, 'hint is on');
+  assert.equal(checkboxByLabel(tree, 't:askReason').props.checked, true, 'the reason question defaults on');
   assert.equal(selectByLabel(tree, 't:retry').props.value, '2');
   assert.equal(selectByLabel(tree, 't:fallback').props.value, 'fail');
+});
+
+test('commits the rejection-reason switch', async () => {
+  const plugin = loadPlugin();
+  const box = harness({ value: { askReason: false } });
+  const tree = await mount(plugin, box);
+
+  const toggle = checkboxByLabel(tree, 't:askReason');
+  assert.equal(toggle.props.checked, false);
+  await act(async () => {
+    toggle.props.onChange({ target: { checked: true } });
+  });
+
+  assert.deepEqual(box.sets, [['askReason', true]]);
 });
 
 test('loads the model catalog and offers provider and model selects', async () => {
@@ -232,9 +252,8 @@ test('saves a field through the form and surfaces a refusal', async () => {
   const box = harness({ accept: () => false });
   const tree = await mount(plugin, box);
 
-  const checkboxes = inputsOfType(tree, 'checkbox');
   await act(async () => {
-    checkboxes[1].props.onChange({ target: { checked: false } });
+    checkboxByLabel(tree, 't:repair').props.onChange({ target: { checked: false } });
   });
 
   assert.deepEqual(box.sets, [['repair', false]]);

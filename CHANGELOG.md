@@ -6,7 +6,25 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+
+- A rejection can now carry a reason. The approval vocabulary is closed — an
+  answerer returns `allowed-once`, `rejected`, `cancelled`, or `unavailable` —
+  and `dsh-tools` renders `rejected` as the fixed error
+  `the user rejected tool "<name>"`, so the model used to see a bare "no" and
+  guess the rest of the turn's direction. The plugin now wraps the
+  `approval/request` waterfall with `prepend`: after a rejection it asks one
+  question (Chinese copy — the Host cannot read the browser's language) through
+  `ctx.userQuestions.ask()`, then hands the answer to
+  `agent.inject()` as a `notice`-form context message under this plugin's own
+  source kind, so the reason and the tool error reach the same next step.
+- An `askReason` config field (default `true`) with a settings row. It has no
+  deadline: a half-typed reason is worth nothing, so only submitting, skipping,
+  or cancelling the turn ends the question.
+- A skipped question, a withdrawn approval, a profile without a question
+  answerer, an approval with no correlated call, and a subagent caller all settle
+  exactly as the plain rejection would: the feature adds an explanation when one
+  exists and never reshapes the decision.
 
 ## [0.1.1] - 2026-11-16
 
