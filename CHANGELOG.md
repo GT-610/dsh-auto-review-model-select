@@ -26,6 +26,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   exactly as the plain rejection would: the feature adds an explanation when one
   exists and never reshapes the decision.
 
+### Changed
+
+- The icon now follows DSH's own plugin artwork: a 36×36 viewBox, one filled
+  gradient shield, and a white negative-space mark instead of a 64×64 two-layer
+  outline. The mark is a pair of opposed arrows — the review is routed to the
+  chosen model — so it no longer repeats the checkmark that
+  `自动授权审查` already uses one row above it. `assets/icon-180.png` is
+  regenerated from the same drawing.
+
 ## [0.1.1] - 2026-11-16
 
 ### Fixed

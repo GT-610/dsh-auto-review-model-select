@@ -1,16 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Auto review model">
-  <path d="M32 5 55 13v19c0 12.6-9.3 22.4-23 27-13.7-4.6-23-14.4-23-27V13L32 5Z" fill="#4d6bfe"/>
-  <path d="M32 11.5 49.5 17.8V32c0 9.9-7.2 17.7-17.5 21.6C21.7 49.7 14.5 41.9 14.5 32V17.8L32 11.5Z" fill="#eef2ff"/>
-  <g fill="#4d6bfe">
-    <rect x="25" y="24" width="14" height="14" rx="2.5"/>
-    <rect x="22" y="27.5" width="3" height="2.4" rx="1"/>
-    <rect x="22" y="32" width="3" height="2.4" rx="1"/>
-    <rect x="39" y="27.5" width="3" height="2.4" rx="1"/>
-    <rect x="39" y="32" width="3" height="2.4" rx="1"/>
-    <rect x="28.5" y="21" width="2.4" height="3" rx="1"/>
-    <rect x="33" y="21" width="2.4" height="3" rx="1"/>
-    <rect x="28.5" y="38" width="2.4" height="3" rx="1"/>
-    <rect x="33" y="38" width="2.4" height="3" rx="1"/>
+<svg width="36" height="36" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Auto review model">
+  <g transform="translate(1.5 1.5) scale(0.9166666667)">
+    <path d="M18 6L28.5 9.5V17.2C28.5 23.1 24.08 28.4 18 30C11.92 28.4 7.5 23.1 7.5 17.2V9.5L18 6Z" fill="url(#dsh-auto-review-model-shield)" fill-opacity="0.8" />
+    <path d="M13.8 14.7H22.2M20 12.5L22.2 14.7L20 16.9M22.2 21.3H13.8M16 19.1L13.8 21.3L16 23.5" stroke="#FFFFFF" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" />
   </g>
-  <path d="M29 33.2l2.3 2.3 4.2-4.6" fill="none" stroke="#eef2ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <defs>
+    <linearGradient id="dsh-auto-review-model-shield" x1="18" y1="6" x2="18" y2="30" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#7AC2FF" />
+      <stop offset="1" stop-color="#4A65E8" />
+    </linearGradient>
+  </defs>
 </svg>
