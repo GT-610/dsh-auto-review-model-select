@@ -115,6 +115,7 @@ export interface ScopedHostContext {
     listener: (request: ApprovalRequestLike, next: () => Promise<unknown>) => Promise<unknown>,
     options?: { prepend?: boolean },
   ): () => void;
+  userQuestions: UserQuestionsLike;
 }
 
 /** The Host context surface this plugin uses. */
@@ -126,7 +127,6 @@ export interface HostContext {
   ): () => void;
   /** Start a child scope that waits for the named services. */
   inject(deps: string[], callback: (scope: ScopedHostContext) => void): unknown;
-  get(name: string): unknown;
   llm: { stream(options: GenerateOptions): AsyncIterable<Chunk> };
 }
 
@@ -138,37 +138,29 @@ const selfDispatched = new WeakSet<object>();
 
 /** Read one config value from a volatile handle or a plain literal. */
 function read<T>(value: Configured<T> | undefined, fallback: T): T {
-  if (value !== null && typeof value === 'object' && typeof (value as VolatileRef<T>).get === 'function') {
-    try {
-      const current = (value as VolatileRef<T>).get();
-      return current === undefined ? fallback : current;
-    } catch {
-      return fallback;
-    }
+  if (value === undefined) return fallback;
+  if (typeof value === 'object' && typeof (value as VolatileRef<T>).get === 'function') {
+    return (value as VolatileRef<T>).get() ?? fallback;
   }
-  return value === undefined ? fallback : (value as T);
+  return value as T;
 }
 
-/** Interpret one boolean-ish config value. */
+/** Interpret one boolean config value. */
 function flag(value: Configured<boolean> | undefined, fallback: boolean): boolean {
-  const raw: unknown = read(value, fallback);
-  if (typeof raw === 'boolean') return raw;
-  if (typeof raw === 'string') return ['1', 'true', 'yes', 'on'].includes(raw.trim().toLowerCase());
-  if (typeof raw === 'number') return raw !== 0;
-  return fallback;
+  const raw = read(value, fallback);
+  return typeof raw === 'boolean' ? raw : fallback;
 }
 
 /** Interpret one non-negative integer config value. */
 function count(value: Configured<number> | undefined, fallback: number, max: number): number {
-  const raw = Number(read(value, fallback));
+  const raw = read(value, fallback);
   if (!Number.isFinite(raw)) return fallback;
   return Math.min(max, Math.max(0, Math.trunc(raw)));
 }
 
 /** Interpret one trimmed string config value. */
 function text(value: Configured<string> | undefined): string {
-  const raw = read(value, '');
-  return typeof raw === 'string' ? raw.trim() : '';
+  return read(value, '').trim();
 }
 
 /**
@@ -267,70 +259,61 @@ function installReason(ctx: HostContext, config: HostConfig): void {
   /** One question at a time: the composer seat holds one pending request. */
   let asking = false;
 
-  /** Wrap one decision: a rejection may gain a reason, nothing else changes. */
-  const explain = async (
-    request: ApprovalRequestLike | undefined,
-    next: () => Promise<unknown>,
-  ): Promise<unknown> => {
-    const outcome = await next();
-    if (outcome !== 'rejected') return outcome;
-    // Only the call that takes the one question slot may release it: a rejection
-    // turned away below must not clear a question it never owned.
-    let claimed = false;
-    try {
-      if (asking) return outcome;
-      if (!flag(config.enabled, true) || !flag(config.askReason, true)) return outcome;
-      if (request === null || typeof request !== 'object') return outcome;
-      // Only tool calls: a consent prompt for an application or a computer-use
-      // session has no correlated call, and its wording is not ours to extend.
-      const agent = request.agent;
-      if (typeof request.callId !== 'string' || agent === undefined) return outcome;
-      // A subagent cannot own a human question; the reason would land on the
-      // wrong agent and the seam refuses its answer anyway.
-      if (agent.session?.header?.origin === 'subagent') return outcome;
-      if (typeof agent.inject !== 'function') return outcome;
-      const questions = serviceOf<UserQuestionsLike>(ctx, 'userQuestions');
-      if (questions === undefined) return outcome;
-
-      const toolName = typeof request.toolName === 'string' && request.toolName !== '' ? request.toolName : 'tool';
-      asking = true;
-      claimed = true;
-      // No deadline: a reason typed halfway is worth nothing, and the human can
-      // always skip. The approval's own signal is the only withdrawal, so a
-      // cancelled turn closes the card instead of leaving it open.
-      const answer = await questions.ask({
-        agent,
-        questions: [rejectionQuestion(toolName)],
-        ...(request.signal === undefined ? {} : { signal: request.signal }),
-      });
-      const reason = reasonOf(answer);
-      // A withdrawal that landed while the answer was travelling has already
-      // cleared this turn's inbox; injecting now would park the reason for an
-      // unrelated later request.
-      if (reason !== undefined && request.signal?.aborted !== true) {
-        agent.inject?.(createRejectionMessage(toolName, reason, newMessageId()));
-      }
-    } catch {
-      // An absent answerer, an aborted question, a disconnect, or a bug: the
-      // rejection stands unexplained, exactly as it would without this plugin.
-    } finally {
-      if (claimed) asking = false;
-    }
-    return outcome;
-  };
-
   ctx.inject(['userQuestions'], (scope) => {
+    /** Wrap one decision: a rejection may gain a reason, nothing else changes. */
+    const explain = async (
+      request: ApprovalRequestLike | undefined,
+      next: () => Promise<unknown>,
+    ): Promise<unknown> => {
+      const outcome = await next();
+      if (outcome !== 'rejected') return outcome;
+      // The guard sits before the try so a turned-away rejection never reaches
+      // the finally that releases the one question slot.
+      if (asking) return outcome;
+      try {
+        if (!flag(config.enabled, true) || !flag(config.askReason, true)) return outcome;
+        if (request === null || typeof request !== 'object') return outcome;
+        // Only tool calls: a consent prompt for an application or a computer-use
+        // session has no correlated call, and its wording is not ours to extend.
+        const agent = request.agent;
+        if (typeof request.callId !== 'string' || agent === undefined) return outcome;
+        // A subagent cannot own a human question; the reason would land on the
+        // wrong agent and the seam refuses its answer anyway.
+        if (agent.session?.header?.origin === 'subagent') return outcome;
+        const send = agent.inject;
+        if (typeof send !== 'function') return outcome;
+
+        const toolName = typeof request.toolName === 'string' && request.toolName !== '' ? request.toolName : 'tool';
+        asking = true;
+        // No deadline: a reason typed halfway is worth nothing, and the human can
+        // always skip. The approval's own signal is the only withdrawal, so a
+        // cancelled turn closes the card instead of leaving it open.
+        const answer = await scope.userQuestions.ask({
+          agent,
+          questions: [rejectionQuestion(toolName)],
+          ...(request.signal === undefined ? {} : { signal: request.signal }),
+        });
+        const reason = reasonOf(answer);
+        // A withdrawal that landed while the answer was travelling has already
+        // cleared this turn's inbox; injecting now would park the reason for an
+        // unrelated later request.
+        if (reason !== undefined && request.signal?.aborted !== true) {
+          send(createRejectionMessage(toolName, reason, newMessageId()));
+        }
+      } catch {
+        // An absent answerer, an aborted question, a disconnect, or a bug: the
+        // rejection stands unexplained, exactly as it would without this plugin.
+      } finally {
+        asking = false;
+      }
+      return outcome;
+    };
+
     scope.effect(
       () => scope.on('approval/request', (request, next) => explain(request, next), { prepend: true }),
       'auto-review-model-select: rejection reason',
     );
   });
-}
-
-/** Resolve one optional service from the context, tolerating its absence. */
-function serviceOf<T>(ctx: { get(name: string): unknown }, name: string): T | undefined {
-  const service = ctx.get(name);
-  return service === null || service === undefined ? undefined : (service as T);
 }
 
 /** Mint one message identity for an injected context message. */

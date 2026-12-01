@@ -31,6 +31,7 @@ function harness(options = {}) {
   };
 
   const scope = {
+    userQuestions,
     effect(execute) {
       const cleanup = execute();
       return typeof cleanup === 'function' ? cleanup : () => {};
@@ -61,9 +62,6 @@ function harness(options = {}) {
       assert.deepEqual(deps, ['userQuestions']);
       if (options.noQuestionsService !== true) callback(scope);
       return {};
-    },
-    get(name) {
-      return name === 'userQuestions' && options.noQuestionsService !== true ? userQuestions : undefined;
     },
     llm: {
       stream() {

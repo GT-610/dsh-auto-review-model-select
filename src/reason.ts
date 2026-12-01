@@ -107,7 +107,7 @@ export function reasonOf(answer: unknown): string | undefined {
   const items = (answer as { answers?: unknown }).answers;
   if (!Array.isArray(items)) return undefined;
   const item = items.find((candidate) => (candidate as { id?: unknown } | null)?.id === REASON_ID);
-  if (item === undefined || item === null || typeof item !== 'object') return undefined;
+  if (item === undefined || typeof item !== 'object') return undefined;
   const custom = (item as { custom?: unknown }).custom;
   if (typeof custom !== 'string') return undefined;
   const text = clean(custom);

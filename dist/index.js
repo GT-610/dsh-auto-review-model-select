@@ -914,7 +914,7 @@ function tryParse(text) {
 * @returns each syntactically valid value, in order of appearance.
 */
 function jsonCandidates(text) {
-	const source = String(text);
+	const source = text;
 	const found = [];
 	for (let start = 0; start < source.length; start += 1) {
 		const opener = source[start];
@@ -991,7 +991,7 @@ function canonicalize(value) {
 * @returns the decision or why it could not be read.
 */
 function parseDecisionLoose(text) {
-	const source = typeof text === "string" ? text.trim() : "";
+	const source = text.trim();
 	if (source === "") return {
 		ok: false,
 		detail: "the reviewer returned no text"
@@ -1003,14 +1003,11 @@ function parseDecisionLoose(text) {
 	};
 	const candidates = jsonCandidates(source);
 	for (let index = candidates.length - 1; index >= 0; index -= 1) {
-		const candidate = candidates[index];
-		for (const item of Array.isArray(candidate) ? candidate : [candidate]) {
-			const decision = canonicalize(item);
-			if (decision !== void 0) return {
-				ok: true,
-				decision
-			};
-		}
+		const decision = canonicalize(candidates[index]);
+		if (decision !== void 0) return {
+			ok: true,
+			decision
+		};
 	}
 	return {
 		ok: false,
@@ -1111,6 +1108,25 @@ async function* tee(stream) {
 	};
 }
 /**
+* End the stream the way the protocol requires: one text block holding the
+* decision, then a synthetic `stop`. `index` is the highest block index already
+* forwarded, so the text block never reuses a reasoning block's index.
+* @param decision - the decision to emit.
+* @param index - highest index already yielded, or -1 when nothing was.
+* @returns the two terminal chunks.
+*/
+function* settle(decision, index) {
+	yield {
+		type: "text-delta",
+		index: index + 1,
+		text: JSON.stringify(decision)
+	};
+	yield {
+		type: "finish",
+		reason: { kind: "stop" }
+	};
+}
+/**
 * Wrap one reviewer stream in the repair protocol.
 *
 * An `aborted` finish passes through untouched: it is the caller's own
@@ -1132,25 +1148,6 @@ function createReviewStream(upstream, options = {}) {
 	const retry = Number.isFinite(options.retry) ? Math.max(0, Math.trunc(options.retry)) : 0;
 	const fallback = options.fallback === "fail" ? "fail" : "deny";
 	const attempt = typeof options.attempt === "function" ? options.attempt : void 0;
-	/**
-	* End the stream the way the protocol requires: one text block holding the
-	* decision, then a synthetic `stop`. `index` is the highest block index
-	* already forwarded, so the text block never reuses a reasoning block's index.
-	* @param decision - the decision to emit.
-	* @param index - highest index already yielded, or -1 when nothing was.
-	* @returns the two terminal chunks.
-	*/
-	function* settle(decision, index) {
-		yield {
-			type: "text-delta",
-			index: index + 1,
-			text: JSON.stringify(decision)
-		};
-		yield {
-			type: "finish",
-			reason: { kind: "stop" }
-		};
-	}
 	return (async function* normalize() {
 		const first = yield* tee(upstream);
 		if (first.finish === void 0) throw new Error("auto-review: the reviewer stream ended without a finish chunk");
@@ -1287,7 +1284,7 @@ function reasonOf(answer) {
 	const items = answer.answers;
 	if (!Array.isArray(items)) return void 0;
 	const item = items.find((candidate) => candidate?.id === REASON_ID);
-	if (item === void 0 || item === null || typeof item !== "object") return void 0;
+	if (item === void 0 || typeof item !== "object") return void 0;
 	const custom = item.custom;
 	if (typeof custom !== "string") return void 0;
 	const text = clean(custom);
@@ -1395,37 +1392,24 @@ const inject = ["llm"];
 const selfDispatched = /* @__PURE__ */ new WeakSet();
 /** Read one config value from a volatile handle or a plain literal. */
 function read(value, fallback) {
-	if (value !== null && typeof value === "object" && typeof value.get === "function") try {
-		const current = value.get();
-		return current === void 0 ? fallback : current;
-	} catch {
-		return fallback;
-	}
-	return value === void 0 ? fallback : value;
+	if (value === void 0) return fallback;
+	if (typeof value === "object" && typeof value.get === "function") return value.get() ?? fallback;
+	return value;
 }
-/** Interpret one boolean-ish config value. */
+/** Interpret one boolean config value. */
 function flag(value, fallback) {
 	const raw = read(value, fallback);
-	if (typeof raw === "boolean") return raw;
-	if (typeof raw === "string") return [
-		"1",
-		"true",
-		"yes",
-		"on"
-	].includes(raw.trim().toLowerCase());
-	if (typeof raw === "number") return raw !== 0;
-	return fallback;
+	return typeof raw === "boolean" ? raw : fallback;
 }
 /** Interpret one non-negative integer config value. */
 function count(value, fallback, max) {
-	const raw = Number(read(value, fallback));
+	const raw = read(value, fallback);
 	if (!Number.isFinite(raw)) return fallback;
 	return Math.min(max, Math.max(0, Math.trunc(raw)));
 }
 /** Interpret one trimmed string config value. */
 function text(value) {
-	const raw = read(value, "");
-	return typeof raw === "string" ? raw.trim() : "";
+	return read(value, "").trim();
 }
 /**
 * Install the reviewer route override and the output repair.
@@ -1513,43 +1497,35 @@ function installReview(ctx, config) {
 function installReason(ctx, config) {
 	/** One question at a time: the composer seat holds one pending request. */
 	let asking = false;
-	/** Wrap one decision: a rejection may gain a reason, nothing else changes. */
-	const explain = async (request, next) => {
-		const outcome = await next();
-		if (outcome !== "rejected") return outcome;
-		let claimed = false;
-		try {
-			if (asking) return outcome;
-			if (!flag(config.enabled, true) || !flag(config.askReason, true)) return outcome;
-			if (request === null || typeof request !== "object") return outcome;
-			const agent = request.agent;
-			if (typeof request.callId !== "string" || agent === void 0) return outcome;
-			if (agent.session?.header?.origin === "subagent") return outcome;
-			if (typeof agent.inject !== "function") return outcome;
-			const questions = serviceOf(ctx, "userQuestions");
-			if (questions === void 0) return outcome;
-			const toolName = typeof request.toolName === "string" && request.toolName !== "" ? request.toolName : "tool";
-			asking = true;
-			claimed = true;
-			const reason = reasonOf(await questions.ask({
-				agent,
-				questions: [rejectionQuestion(toolName)],
-				...request.signal === void 0 ? {} : { signal: request.signal }
-			}));
-			if (reason !== void 0 && request.signal?.aborted !== true) agent.inject?.(createRejectionMessage(toolName, reason, newMessageId()));
-		} catch {} finally {
-			if (claimed) asking = false;
-		}
-		return outcome;
-	};
 	ctx.inject(["userQuestions"], (scope) => {
+		/** Wrap one decision: a rejection may gain a reason, nothing else changes. */
+		const explain = async (request, next) => {
+			const outcome = await next();
+			if (outcome !== "rejected") return outcome;
+			if (asking) return outcome;
+			try {
+				if (!flag(config.enabled, true) || !flag(config.askReason, true)) return outcome;
+				if (request === null || typeof request !== "object") return outcome;
+				const agent = request.agent;
+				if (typeof request.callId !== "string" || agent === void 0) return outcome;
+				if (agent.session?.header?.origin === "subagent") return outcome;
+				const send = agent.inject;
+				if (typeof send !== "function") return outcome;
+				const toolName = typeof request.toolName === "string" && request.toolName !== "" ? request.toolName : "tool";
+				asking = true;
+				const reason = reasonOf(await scope.userQuestions.ask({
+					agent,
+					questions: [rejectionQuestion(toolName)],
+					...request.signal === void 0 ? {} : { signal: request.signal }
+				}));
+				if (reason !== void 0 && request.signal?.aborted !== true) send(createRejectionMessage(toolName, reason, newMessageId()));
+			} catch {} finally {
+				asking = false;
+			}
+			return outcome;
+		};
 		scope.effect(() => scope.on("approval/request", (request, next) => explain(request, next), { prepend: true }), "auto-review-model-select: rejection reason");
 	});
-}
-/** Resolve one optional service from the context, tolerating its absence. */
-function serviceOf(ctx, name) {
-	const service = ctx.get(name);
-	return service === null || service === void 0 ? void 0 : service;
 }
 /** Mint one message identity for an injected context message. */
 function newMessageId() {

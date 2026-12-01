@@ -138,7 +138,7 @@ function tryParse(text: string): unknown {
  * @returns each syntactically valid value, in order of appearance.
  */
 function jsonCandidates(text: string): unknown[] {
-  const source = String(text);
+  const source = text;
   const found: unknown[] = [];
   for (let start = 0; start < source.length; start += 1) {
     const opener = source[start];
@@ -216,7 +216,7 @@ export function canonicalize(value: unknown): Decision | undefined {
  * @returns the decision or why it could not be read.
  */
 export function parseDecisionLoose(text: string): ParsedDecision {
-  const source = typeof text === 'string' ? text.trim() : '';
+  const source = text.trim();
   if (source === '') return { ok: false, detail: 'the reviewer returned no text' };
 
   const direct = canonicalize(tryParse(source));
@@ -224,11 +224,8 @@ export function parseDecisionLoose(text: string): ParsedDecision {
 
   const candidates = jsonCandidates(source);
   for (let index = candidates.length - 1; index >= 0; index -= 1) {
-    const candidate = candidates[index];
-    for (const item of Array.isArray(candidate) ? candidate : [candidate]) {
-      const decision = canonicalize(item);
-      if (decision !== undefined) return { ok: true, decision };
-    }
+    const decision = canonicalize(candidates[index]);
+    if (decision !== undefined) return { ok: true, decision };
   }
   return { ok: false, detail: 'no risk/decision object with a legal shape was found' };
 }
@@ -345,6 +342,19 @@ export interface RepairOptions {
 }
 
 /**
+ * End the stream the way the protocol requires: one text block holding the
+ * decision, then a synthetic `stop`. `index` is the highest block index already
+ * forwarded, so the text block never reuses a reasoning block's index.
+ * @param decision - the decision to emit.
+ * @param index - highest index already yielded, or -1 when nothing was.
+ * @returns the two terminal chunks.
+ */
+function* settle(decision: Decision, index: number): Generator<Chunk> {
+  yield { type: 'text-delta', index: index + 1, text: JSON.stringify(decision) };
+  yield { type: 'finish', reason: { kind: 'stop' } };
+}
+
+/**
  * Wrap one reviewer stream in the repair protocol.
  *
  * An `aborted` finish passes through untouched: it is the caller's own
@@ -369,19 +379,6 @@ export function createReviewStream(
   const retry = Number.isFinite(options.retry) ? Math.max(0, Math.trunc(options.retry as number)) : 0;
   const fallback = options.fallback === 'fail' ? 'fail' : 'deny';
   const attempt = typeof options.attempt === 'function' ? options.attempt : undefined;
-
-  /**
-   * End the stream the way the protocol requires: one text block holding the
-   * decision, then a synthetic `stop`. `index` is the highest block index
-   * already forwarded, so the text block never reuses a reasoning block's index.
-   * @param decision - the decision to emit.
-   * @param index - highest index already yielded, or -1 when nothing was.
-   * @returns the two terminal chunks.
-   */
-  function* settle(decision: Decision, index: number): Generator<Chunk> {
-    yield { type: 'text-delta', index: index + 1, text: JSON.stringify(decision) };
-    yield { type: 'finish', reason: { kind: 'stop' } };
-  }
 
   return (async function* normalize(): AsyncGenerator<Chunk> {
     const first = yield* tee(upstream);
