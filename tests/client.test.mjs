@@ -204,8 +204,8 @@ test('registers the card under the bundle name with its services', async () => {
   assert.deepEqual(recordsOf(box, 'form'), [['form', 'dsh-auto-review-model-select']]);
 
   const dicts = box.dicts();
-  assert.deepEqual(Object.keys(dicts).sort(), ['en', 'zh']);
-  assert.deepEqual(Object.keys(dicts.en).sort(), Object.keys(dicts.zh).sort(), 'every locale defines the same copy');
+  assert.deepEqual(Object.keys(dicts).toSorted(), ['en', 'zh']);
+  assert.deepEqual(Object.keys(dicts.en).toSorted(), Object.keys(dicts.zh).toSorted(), 'every locale defines the same copy');
 });
 
 test('owns the locale dictionary registration', () => {

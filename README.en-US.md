@@ -133,7 +133,7 @@ pnpm check   # typecheck + lint + build + unit tests + bundle purity + locale ca
 pnpm test    # rebuild the client artifact, then run the tests
 ```
 
-`dist/` is committed, and CI rebuilds it and compares: a drifted artifact fails the build.
+`dist/` is committed, and CI rebuilds it and compares: a drifted artifact fails the build. Release and artifact conventions are in the [development notes](docs/development.md).
 
 The client artifact may only `require` modules from the shell's frozen module table; `scripts/check-client-purity.mjs` reads the emitted bundle and refuses anything else. That failure never surfaces in typechecking or tests — it only shows up at runtime, silently.
 
@@ -141,7 +141,7 @@ The client artifact may only `require` modules from the shell's frozen module ta
 
 - Changes the review request route and the decision output only; the main model, the Auto sandbox and the approval semantics stay as shipped.
 - Works alongside DSH's own `dsh-experimental-auto-review`; it does not replace it.
-- Settings copy follows the language selected in the DSH interface.
+- Settings copy ships in en/zh; other locales fall back to English.
 
 ## License
 
