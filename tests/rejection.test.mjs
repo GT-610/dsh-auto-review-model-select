@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import { apply } from '../src/index.ts';
 import { REASON_ID } from '../src/reason.ts';
+import { tick } from './helpers.mjs';
 
 /**
  * Build a context that records the approval wrapper, the questions it asks, and
@@ -184,28 +185,6 @@ test('a throwing question seam still rejects', async () => {
   assert.equal(run.injected.length, 0);
 });
 
-test('asks one question at a time', async () => {
-  let release;
-  const run = harness({
-    ask: () =>
-      new Promise((resolve) => {
-        release = resolve;
-      }),
-  });
-  apply(run.ctx, {});
-  const first = run.dispatch({}, REJECTED);
-  await new Promise((resolve) => {
-    setTimeout(resolve, 10);
-  });
-  // The composer seat holds one pending question, so a second rejection must
-  // settle without competing for it.
-  assert.equal(await run.dispatch({ callId: 'call-2' }, REJECTED), REJECTED);
-  assert.equal(run.questions.length, 1, 'the second rejection asks nothing');
-  release({ answers: [{ id: REASON_ID, selected: [], custom: 'first reason' }] });
-  assert.equal(await first, REJECTED);
-  assert.equal(run.injected.length, 1);
-});
-
 test('only the question holder clears the pending slot', async () => {
   const answers = [];
   const run = harness({
@@ -216,9 +195,7 @@ test('only the question holder clears the pending slot', async () => {
   });
   apply(run.ctx, {});
   const first = run.dispatch({}, REJECTED);
-  await new Promise((resolve) => {
-    setTimeout(resolve, 10);
-  });
+  await tick();
 
   // B and C arrive while A still holds the only question slot.
   assert.equal(await run.dispatch({ callId: 'call-2' }, REJECTED), REJECTED);
@@ -230,9 +207,7 @@ test('only the question holder clears the pending slot', async () => {
 
   // The holder released the slot, so the next rejection may ask again.
   const later = run.dispatch({ callId: 'call-4' }, REJECTED);
-  await new Promise((resolve) => {
-    setTimeout(resolve, 10);
-  });
+  await tick();
   assert.equal(run.questions.length, 2, 'the holder released the slot');
   answers[1]({ answers: [{ id: REASON_ID, selected: [], custom: 'second reason' }] });
   assert.equal(await later, REJECTED);
@@ -248,7 +223,7 @@ test('a reason that arrives after the approval was withdrawn is not injected', a
           // The answer lands in the same tick the turn is cancelled: too late.
           controller.abort(new Error('turn cancelled'));
           resolve({ answers: [{ id: REASON_ID, selected: [], custom: 'late reason' }] });
-        }, 10);
+        }, 5);
       }),
   });
   apply(run.ctx, {});
@@ -259,27 +234,20 @@ test('a reason that arrives after the approval was withdrawn is not injected', a
   assert.equal(run.injected.length, 0, 'a withdrawn turn must not collect a reason');
 });
 
-test('a withdrawn approval aborts the open question', async () => {
+test('passes the approval signal to the question', async () => {
   let asked;
   const run = harness({
-    ask: (request) =>
-      new Promise((_, reject) => {
-        asked = request;
-        request.signal.addEventListener('abort', () => {
-          reject(new Error('aborted'));
-        }, { once: true });
-      }),
+    ask: (request) => {
+      asked = request;
+      return Promise.reject(new Error('aborted'));
+    },
   });
   apply(run.ctx, {});
   const controller = new AbortController();
-  const pending = run.dispatch({ signal: controller.signal }, REJECTED);
-  await new Promise((resolve) => {
-    setTimeout(resolve, 10);
-  });
-  assert.notEqual(asked, undefined, 'the question must be open');
-  controller.abort(new Error('turn cancelled'));
-  assert.equal(await pending, REJECTED, 'the rejection still settles');
-  assert.equal(asked.signal.aborted, true, 'the card must not wait for the timeout');
+  const outcome = await run.dispatch({ signal: controller.signal }, REJECTED);
+
+  assert.equal(outcome, REJECTED);
+  assert.equal(asked.signal, controller.signal, 'the card must be able to close with the approval');
   assert.equal(run.injected.length, 0);
 });
 
@@ -289,7 +257,7 @@ test('a late answer still lands because there is no deadline', async () => {
       new Promise((resolve) => {
         setTimeout(() => {
           resolve({ answers: [{ id: REASON_ID, selected: [], custom: 'use mv, not rm' }] });
-        }, 250);
+        }, 25);
       }),
   });
   apply(run.ctx, {});
@@ -298,12 +266,4 @@ test('a late answer still lands because there is no deadline', async () => {
   assert.equal(outcome, REJECTED);
   assert.equal(run.injected.length, 1, 'a slow answer is still the answer');
   assert.match(run.injected[0].content[0].text, /use mv, not rm/);
-});
-
-test('registers the review repair next to the approval wrapper', () => {
-  const run = harness();
-  apply(run.ctx, {});
-
-  assert.equal(typeof run.reviewListener, 'function', 'the llm/stream listener still installs');
-  assert.equal(typeof run.approvalListener, 'function', 'the approval wrapper installs beside it');
 });

@@ -240,7 +240,7 @@ export function parseDecisionLoose(text: string): ParsedDecision {
  * @param detail - why the reply was unusable; shown to the user.
  * @returns a legal decision object.
  */
-export function fallbackDecision(detail: string): Decision {
+function fallbackDecision(detail: string): Decision {
   return {
     risk: 'medium',
     decision: 'deny',
