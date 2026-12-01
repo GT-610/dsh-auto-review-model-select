@@ -53,6 +53,7 @@ function harness(options = {}) {
   const registered = [];
   const cleanups = [];
   let localeDicts;
+  let localeDisposed = false;
   let formDisposed = false;
   const store = snapshot(value, { writable, status });
 
@@ -92,7 +93,9 @@ function harness(options = {}) {
       register(ns, dicts) {
         localeDicts = dicts;
         records.push(['locale', ns]);
-        return () => {};
+        return () => {
+          localeDisposed = true;
+        };
       },
       bind: () => (key) => key,
     },
@@ -116,6 +119,7 @@ function harness(options = {}) {
     sets,
     registered,
     dicts: () => localeDicts,
+    localeDisposed: () => localeDisposed,
     formDisposed: () => formDisposed,
     dispose() {
       for (const cleanup of cleanups.splice(0)) cleanup();
@@ -171,7 +175,7 @@ function checkboxByLabel(tree, label) {
 test('registers the card under the bundle name with its services', async () => {
   const plugin = loadPlugin();
   assert.ok(Array.isArray(plugin.inject));
-  assert.deepEqual([...plugin.inject], ['slots', 'locale', 'configForms', 'remote']);
+  assert.deepEqual([...plugin.inject], ['slots', 'locale', 'configForms', 'remote.session']);
 
   const box = harness();
   plugin.apply(box.ctx);
@@ -185,8 +189,18 @@ test('registers the card under the bundle name with its services', async () => {
   assert.deepEqual(recordsOf(box, 'form'), [['form', 'dsh-auto-review-model-select']]);
 
   const dicts = box.dicts();
-  assert.deepEqual(Object.keys(dicts).sort(), ['de', 'en', 'es', 'fr', 'ja', 'pt', 'ru', 'zh']);
+  assert.deepEqual(Object.keys(dicts).sort(), ['en', 'zh']);
   assert.deepEqual(Object.keys(dicts.en).sort(), Object.keys(dicts.zh).sort(), 'every locale defines the same copy');
+});
+
+test('owns the locale dictionary registration', () => {
+  const plugin = loadPlugin();
+  const box = harness();
+  plugin.apply(box.ctx);
+
+  box.dispose();
+
+  assert.equal(box.localeDisposed(), true, 'the dictionary must be released with the plugin');
 });
 
 test('leaves the shared configuration form owned by its provider', async () => {

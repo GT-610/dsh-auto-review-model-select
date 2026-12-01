@@ -26,45 +26,43 @@ let react_jsx_runtime = require("react/jsx-runtime");
 * doubles as the namespace the form edits.
 */
 const NS = "dsh-auto-review-model-select";
-/** Copy per built-in locale; untranslated locales fall back to English. */
-const en = {
-	title: "Auto review",
-	intro: "The Auto review gate asks one extra model before every tool call. By default it uses the main model and reads a strict JSON answer. These settings pick a dedicated reviewer and repair answers that break the protocol.",
-	reviewer: "Reviewer model",
-	followMain: "Follow the main model",
-	provider: "Provider",
-	model: "Model",
-	effort: "Reasoning effort",
-	effortDefault: "Model default",
-	repair: "Normalize the decision output",
-	repairHint: "Accept prose, code fences, an unexpected reason, or a truncated finish instead of failing the call.",
-	hint: "Append a format reminder",
-	hintHint: "Repeat the JSON contract at the end of the reviewer system prompt.",
-	retry: "Retries",
-	retryHint: "Re-ask the reviewer when its answer cannot be read at all.",
-	fallback: "When no decision can be read",
-	fallbackDeny: "Ask me (recommended)",
-	fallbackFail: "Fail the call",
-	fallbackHint: "\"Ask me\" turns the call into a normal approval prompt, so a reviewer slip never blocks work silently.",
-	loading: "Loading configuration…",
-	unavailable: "This entry has no editable configuration in this profile.",
-	noCatalog: "The model catalog is unavailable here, so these are free-text fields.",
-	reloadCatalog: "Reload the model catalog",
-	enabled: "Enable this plugin",
-	enabledHint: "Turn it off to leave Auto review exactly as DSH ships it.",
-	saveFailed: "The Host did not accept that change.",
-	writableHint: "The current profile layer is read-only, so these values cannot be saved.",
-	retryNone: "No retry",
-	retryOnce: "1 retry",
-	retryTwice: "2 retries",
-	modelPlaceholder: "model id, for example deepseek-flash",
-	providerPlaceholder: "provider route, for example deepseek-account",
-	reason: "Rejection reason",
-	askReason: "Ask me why after I reject",
-	askReasonHint: "A rejection can only say no, so the model would guess your intent. After it, one short question puts your reason into the model’s next step. The question never times out: skip it to settle the rejection at once."
-};
 const DICTS = {
-	en,
+	en: {
+		title: "Auto review",
+		intro: "The Auto review gate asks one extra model before every tool call. By default it uses the main model and reads a strict JSON answer. These settings pick a dedicated reviewer and repair answers that break the protocol.",
+		reviewer: "Reviewer model",
+		followMain: "Follow the main model",
+		provider: "Provider",
+		model: "Model",
+		effort: "Reasoning effort",
+		effortDefault: "Model default",
+		repair: "Normalize the decision output",
+		repairHint: "Accept prose, code fences, an unexpected reason, or a truncated finish instead of failing the call.",
+		hint: "Append a format reminder",
+		hintHint: "Repeat the JSON contract at the end of the reviewer system prompt.",
+		retry: "Retries",
+		retryHint: "Re-ask the reviewer when its answer cannot be read at all.",
+		fallback: "When no decision can be read",
+		fallbackDeny: "Ask me (recommended)",
+		fallbackFail: "Fail the call",
+		fallbackHint: "\"Ask me\" turns the call into a normal approval prompt, so a reviewer slip never blocks work silently.",
+		loading: "Loading configuration…",
+		unavailable: "This entry has no editable configuration in this profile.",
+		noCatalog: "The model catalog is unavailable here, so these are free-text fields.",
+		reloadCatalog: "Reload the model catalog",
+		enabled: "Enable this plugin",
+		enabledHint: "Turn it off to leave Auto review exactly as DSH ships it.",
+		saveFailed: "The Host did not accept that change.",
+		writableHint: "The current profile layer is read-only, so these values cannot be saved.",
+		retryNone: "No retry",
+		retryOnce: "1 retry",
+		retryTwice: "2 retries",
+		modelPlaceholder: "model id, for example deepseek-flash",
+		providerPlaceholder: "provider route, for example deepseek-account",
+		reason: "Rejection reason",
+		askReason: "Ask me why after I reject",
+		askReasonHint: "A rejection can only say no, so the model would guess your intent. After it, one short question puts your reason into the model’s next step. The question never times out: skip it to settle the rejection at once."
+	},
 	zh: {
 		title: "自动审查",
 		intro: "自动审查会在每次工具调用前多问一次模型：默认用主模型，并按严格的 JSON 协议读取回答。这里可以换一个专用审查模型，并把不合规的回答就地修正。",
@@ -100,13 +98,7 @@ const DICTS = {
 		reason: "拒绝理由",
 		askReason: "我拒绝后，问一句为什么",
 		askReasonHint: "审批只能答“允许/拒绝”，模型只能猜你的意图。拒绝后补一句理由，它就会进入模型下一步的上下文；提问不设时限，不想写就点「跳过」。"
-	},
-	ja: en,
-	es: en,
-	fr: en,
-	de: en,
-	ru: en,
-	pt: en
+	}
 };
 const palette = {
 	label: "var(--dsw-alias-label-primary)",
@@ -540,19 +532,10 @@ function Panel({ t, ctx, form }) {
 	});
 }
 const EMPTY_SNAPSHOT = { status: "unavailable" };
-/** Resolve the `remote.session` gateway lazily, tolerating either service shape. */
+/** Resolve the injected `remote.session` gateway. */
 function remoteSession(ctx) {
-	for (const name of ["remote.session", "remote"]) {
-		let candidate;
-		try {
-			candidate = ctx.get(name);
-		} catch {
-			candidate = void 0;
-		}
-		if (candidate === void 0 || candidate === null) continue;
-		const session = candidate.session ?? candidate;
-		if (typeof session?.modelCatalog === "function") return session;
-	}
+	const session = ctx.get("remote.session");
+	return typeof session?.modelCatalog === "function" ? session : void 0;
 }
 /** A text field that commits on blur or Enter, not on every keystroke. */
 function TextInput(props) {
@@ -582,42 +565,30 @@ const inject = [
 	"slots",
 	"locale",
 	"configForms",
-	"remote"
+	"remote.session"
 ];
 /**
 * Install the settings card.
 * @param ctx - the Client plugin context.
 */
 function apply(ctx) {
-	try {
-		ctx.locale.register(NS, DICTS);
-	} catch (error) {
-		console.warn("[dsh-auto-review-model-select] locale registration failed", error);
-	}
-	let fallback = (key) => en[key] ?? key;
-	try {
-		fallback = ctx.locale.bind(NS);
-	} catch (error) {
-		console.warn("[dsh-auto-review-model-select] locale bind failed", error);
-	}
+	ctx.effect(() => {
+		try {
+			return ctx.locale.register(NS, DICTS);
+		} catch (error) {
+			console.warn("[dsh-auto-review-model-select] locale registration failed", error);
+			return () => {};
+		}
+	}, "auto-review-model-select: locale dictionary");
+	const fallback = ctx.locale.bind(NS);
 	let cached;
 	/** Resolve the entry's form once the settings service and namespace exist. */
 	const form = () => {
 		if (cached !== void 0) return cached;
-		let service;
-		try {
-			service = ctx.get("configForms");
-		} catch {
-			service = void 0;
-		}
-		const get = service?.get;
-		if (typeof get !== "function") return void 0;
-		try {
-			cached = get.call(service, NS);
-			return cached;
-		} catch {
-			return;
-		}
+		const service = ctx.get("configForms");
+		if (typeof service?.get !== "function") return void 0;
+		cached = service.get(NS);
+		return cached;
 	};
 	const Card = (props) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Panel, {
 		t: props.t ?? fallback,
