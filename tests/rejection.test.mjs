@@ -13,16 +13,18 @@ import { tick } from './helpers.mjs';
  */
 function harness(options = {}) {
   const questions = [];
-  const injected = [];
   let approvalListener;
   let reviewListener;
 
+  // The real Agent.inject() calls this.send(), so the method must keep its receiver.
   const agent = {
     session: { header: options.origin === undefined ? {} : { origin: options.origin } },
+    injected: [],
     inject(message) {
-      injected.push(message);
+      this.injected.push(message);
     },
   };
+  const injected = agent.injected;
   const userQuestions = {
     async ask(request) {
       questions.push(request);

@@ -280,8 +280,7 @@ function installReason(ctx: HostContext, config: HostConfig): void {
         // A subagent cannot own a human question; the reason would land on the
         // wrong agent and the seam refuses its answer anyway.
         if (agent.session?.header?.origin === 'subagent') return outcome;
-        const send = agent.inject;
-        if (typeof send !== 'function') return outcome;
+        if (typeof agent.inject !== 'function') return outcome;
 
         const toolName = typeof request.toolName === 'string' && request.toolName !== '' ? request.toolName : 'tool';
         asking = true;
@@ -298,7 +297,7 @@ function installReason(ctx: HostContext, config: HostConfig): void {
         // cleared this turn's inbox; injecting now would park the reason for an
         // unrelated later request.
         if (reason !== undefined && request.signal?.aborted !== true) {
-          send(createRejectionMessage(toolName, reason, newMessageId()));
+          agent.inject?.(createRejectionMessage(toolName, reason, newMessageId()));
         }
       } catch {
         // An absent answerer, an aborted question, a disconnect, or a bug: the

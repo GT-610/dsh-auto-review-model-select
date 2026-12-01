@@ -1509,8 +1509,7 @@ function installReason(ctx, config) {
 				const agent = request.agent;
 				if (typeof request.callId !== "string" || agent === void 0) return outcome;
 				if (agent.session?.header?.origin === "subagent") return outcome;
-				const send = agent.inject;
-				if (typeof send !== "function") return outcome;
+				if (typeof agent.inject !== "function") return outcome;
 				const toolName = typeof request.toolName === "string" && request.toolName !== "" ? request.toolName : "tool";
 				asking = true;
 				const reason = reasonOf(await scope.userQuestions.ask({
@@ -1518,7 +1517,7 @@ function installReason(ctx, config) {
 					questions: [rejectionQuestion(toolName)],
 					...request.signal === void 0 ? {} : { signal: request.signal }
 				}));
-				if (reason !== void 0 && request.signal?.aborted !== true) send(createRejectionMessage(toolName, reason, newMessageId()));
+				if (reason !== void 0 && request.signal?.aborted !== true) agent.inject?.(createRejectionMessage(toolName, reason, newMessageId()));
 			} catch {} finally {
 				asking = false;
 			}
