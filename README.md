@@ -40,7 +40,13 @@ DSH 的 Auto review 是**逐调用**的模型授权门：每次工具调用执�
 
 需要 DSH `>= 0.2.2-rc.1`；构建和测试需要 Node.js `>= 22.19.0`。
 
-尚未发布到 npm，从 GitHub 安装：
+从 npm 安装：
+
+```sh
+dsh plugin --profile <profile> add dsh-auto-review-model-select
+```
+
+也可以直接从 GitHub 安装：
 
 ```sh
 dsh plugin --profile <profile> add github:GT-610/dsh-auto-review-model-select

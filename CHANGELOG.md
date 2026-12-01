@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## [0.2.0] - 2026-12-01
+
 ### Added
 
 - A rejection can now carry a reason. The approval vocabulary is closed — an
@@ -34,6 +38,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   chosen model — so it no longer repeats the checkmark that
   `自动授权审查` already uses one row above it. `assets/icon-180.png` is
   regenerated from the same drawing.
+
+### Notes
+
+- First npm release. `dsh plugin --profile <profile> add
+  dsh-auto-review-model-select` now installs the prebuilt artifacts instead of
+  building from GitHub, so no `allowBuilds` approval is needed. `0.2.0` is
+  uploaded by hand; from the next version on, pushing a `v*` tag publishes
+  through GitHub Actions and npm trusted publishing, so the repository stores no
+  publish token.
+- Both workflows move to `actions/checkout@v7`, `actions/setup-node@v7` and
+  `pnpm/action-setup@v6` — the majors that run on Node 24 — so CI stops opening
+  with GitHub's Node 20 deprecation notice. Dependabot now watches those pins
+  weekly and opens one grouped PR.
 
 ## [0.1.1] - 2026-11-16
 
@@ -95,6 +112,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The plugin changes only the review request. The main model, the Auto sandbox
   and the approval semantics are untouched.
 
-[Unreleased]: https://github.com/GT-610/dsh-auto-review-model-select/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/GT-610/dsh-auto-review-model-select/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/GT-610/dsh-auto-review-model-select/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/GT-610/dsh-auto-review-model-select/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/GT-610/dsh-auto-review-model-select/releases/tag/v0.1.0

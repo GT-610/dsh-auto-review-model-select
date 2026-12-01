@@ -19,9 +19,12 @@
   "bugs": "https://github.com/GT-610/dsh-auto-review-model-select/issues",
   "author": "GT610 (https://github.com/GT-610)",
   "license": "MIT",
-  "private": true,
   "icon": "./icon.svg",
   "type": "module",
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org"
+  },
   "packageManager": "pnpm@12.3.4",
   "engines": {
     "node": ">=22.19.0",
@@ -52,7 +55,8 @@
     "test": "tsdown && node --test \"tests/*.test.mjs\"",
     "check:bundle": "node scripts/check-client-purity.mjs",
     "check:locale": "node scripts/check-locale.mjs",
-    "check": "tsc --noEmit && oxlint && tsdown && node --test \"tests/*.test.mjs\" && node scripts/check-client-purity.mjs && node scripts/check-locale.mjs"
+    "check": "tsc --noEmit && oxlint && tsdown && node --test \"tests/*.test.mjs\" && node scripts/check-client-purity.mjs && node scripts/check-locale.mjs",
+    "prepublishOnly": "npm run check"
   },
   "dsh": {
     "manifestVersion": 1,

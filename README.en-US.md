@@ -40,7 +40,13 @@ The question has **no deadline**: a reason typed halfway is worth nothing, so on
 
 Requires DSH `>= 0.2.2-rc.1`; building and testing need Node.js `>= 22.19.0`.
 
-Not on npm yet — install from GitHub:
+Install from npm:
+
+```sh
+dsh plugin --profile <profile> add dsh-auto-review-model-select
+```
+
+Or straight from GitHub:
 
 ```sh
 dsh plugin --profile <profile> add github:GT-610/dsh-auto-review-model-select
