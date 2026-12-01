@@ -50,3 +50,16 @@ Every later release skips the manual step: bump `package.json`, move
 `CHANGELOG.md`'s `[Unreleased]` into the new version, commit `release: X.Y.Z`,
 tag, and push. A re-run of a half-finished release is safe because the workflow
 no-ops on a version npm already has.
+
+### Tag-driven releases (0.2.1 onwards)
+
+`0.2.1` was the first release the tag workflow published end to end: the run
+exchanged OIDC for a token and uploaded with `--provenance`, so the registry
+record carries both the publish attestation and an SLSA statement naming
+`publish.yml` and the release commit.
+
+The upload finishes before the version is readable. For roughly two minutes
+`registry.npmjs.org/<name>/<version>` answers 404 and `dist-tags.latest` still
+names the previous release; `npm publish` printing `+ <name>@<version>` only
+means the tarball was accepted, not that the version resolves. Poll that version
+endpoint with a cache-busting query before telling anyone it shipped.
