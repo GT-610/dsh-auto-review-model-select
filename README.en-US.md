@@ -2,7 +2,7 @@
 
 # dsh-auto-review-model-select
 
-Route DeepSeek Harness Auto review to a chosen model and normalize decision output that breaks the reviewer protocol.
+Route DeepSeek Harness Auto review to a chosen model, normalize decision output that breaks the reviewer protocol, and let a rejection carry a reason.
 
 ## Why
 
@@ -19,6 +19,22 @@ This plugin fixes the second problem and makes the route configurable.
 2. **Format reminder.** Repeats the JSON contract at the end of the reviewer system prompt.
 3. **Output repair.** Normalizes the reply stream: prose, code fences, an unexpected `reason`, `low + deny`, `high + allow`, a `max-tokens` cut, or a decision emitted as a tool call.
 4. **Fail-closed fallback.** When no decision can be read — or when the review request never reached the model at all (a quota, a dropped connection) — it degrades to `medium + deny`, which under the `ask` approval policy becomes an ordinary approval prompt instead of a failed tool call. An unavailable reviewer costs one decision, not every tool call in the turn.
+5. **Rejection reasons.** After you reject a tool call, the plugin asks one short "why?", and the answer enters the model's next step as context — read next to `the user rejected tool "bash"` instead of leaving the direction of the turn to a guess.
+
+## Rejection reasons
+
+The approval vocabulary is closed: an answerer returns `allowed-once`, `rejected`, `cancelled`, or `unavailable`, and `dsh-tools` renders `rejected` as the fixed error `the user rejected tool "<name>"`. A rejection therefore carries no text at all — the model sees a bare "no" and guesses why. Guessing wrong is expensive: it steers the rest of the turn.
+
+The plugin registers an `approval/request` listener with `prepend`, so it wraps the browser card:
+
+1. You press Reject on the approval card.
+2. Before the tool call is settled, the plugin asks one question through `userQuestions` — "why did you reject this call?".
+3. You type a reason, or leave it empty to skip.
+4. The reason becomes a `notice`-form context message through `agent.inject()`, entering the model's next step; then the rejection settles as usual.
+
+The ordering is the point: the question is answered before settlement, so the reason and the tool error land in the same request. A reason collected afterwards would be too late — the model has already taken a step on the bare "no".
+
+The question has **no deadline**: a reason typed halfway is worth nothing, so only submitting, skipping, or cancelling the turn ends it. A skip, a profile without a question answerer, or a call made from a subagent all settle as the plain rejection would; the feature never changes the decision itself.
 
 ## Install
 
@@ -74,6 +90,7 @@ Then run `pnpm dev` (`tsdown --watch`). A Client change takes effect on a page r
 | `repair` | `true` | Normalize the decision output |
 | `retry` | `1` | Extra attempts when nothing readable comes back (0–2) |
 | `fallback` | `"deny"` | Unreadable reply or failed request: `deny` asks the user, `fail` lets the call fail |
+| `askReason` | `true` | Ask one "why?" question after you reject a tool call |
 
 `provider` and `model` must be set together: setting only one follows the main model rather than switching half the route.
 
@@ -87,6 +104,7 @@ The same fields can be set on the plugin row in `cordis.patch.yml`; the settings
 - Parsing order: whole-text `JSON.parse` first; if that fails, scan the balanced `{}`/`[]` runs in the text (which tolerates code fences, prose, and array wrappers along the way) and keep the last legal shape.
 - Normalization: `allow` never keeps a `reason`; `low + deny` becomes `medium + deny` (the denial survives); `high + allow` becomes `high + deny` (fail-closed).
 - Errors: a provider failure (a quota, a dropped connection) is not a protocol problem — there is no reply to read and no format to correct — so it spends no retry and settles through `fallback`, with the failure itself named in the approval prompt. An `aborted` finish passes through untouched, because that is the caller's own cancellation and an approval prompt for it would arrive after the turn was dropped.
+- Rejection reasons go the other way: the `prepend` approval listener wraps the other answerers, so after it sees `rejected` it calls `ctx.userQuestions.ask()` and hands the answer to `agent.inject()`. The injected message uses this plugin's own source kind (`rejection-reason`) with the `notice` form, so it is a context record rather than a user turn that could start a new request.
 
 ## Limitations
 
@@ -94,6 +112,12 @@ The same fields can be set on the plugin row in `cordis.patch.yml`; the settings
 - Switching to another provider loses the review request's prompt-cache prefix, so long sessions cost more.
 - Direct Node side effects inside `run_code` programs were never covered by Auto review, and are not covered here either.
 - `retry` adds at most two more reviewer requests per reviewed call, so long sessions cost more.
+- The reason is **one extra step**, not a field inside the approval card: the approval answer vocabulary is closed, so a plugin has no channel to smuggle text through. The cost is one question after a rejection, which can be skipped.
+- The question has no timeout: an unanswered, unskipped question holds that rejection open, and the turn with it. Cancelling the turn closes the question and settles the plain rejection.
+- Only one question is open at a time: while a reason is pending, a later rejection asks nothing and settles plainly.
+- Only tool calls carrying a `callId` are asked about. Application consent and computer-use consent have no correlated call, and their wording is not this plugin's to extend.
+- Rejections in a subagent session are not asked about: a human question must be owned by the live root session.
+- The question copy is Chinese: the Host cannot read the browser's interface language, and guessing it from the conversation would fail exactly where the answer matters, so only one language ships. It lives in `src/reason.ts` if you need it in another.
 
 ## Development
 

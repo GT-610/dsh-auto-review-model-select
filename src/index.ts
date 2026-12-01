@@ -1,5 +1,6 @@
 /**
- * Auto review model selection and output repair for DeepSeek Harness.
+ * Auto review model selection, output repair, and rejection reasons for
+ * DeepSeek Harness.
  *
  * The shipped Auto review gate decides the reviewer route from the Session's
  * latest `request/header`, so the reviewer always inherits the main model, and
@@ -16,6 +17,12 @@
  *   degrades to an approval prompt instead of a hard failure. A reviewer that
  *   never answered — a quota, a dropped connection — settles the same way.
  *
+ * It also wraps the approval seam so a human "no" can carry a reason. The
+ * approval vocabulary is closed, so the reason cannot ride the answer; instead
+ * the plugin asks one follow-up question after a rejection and injects the
+ * answer into the agent's next step, where the model reads it next to the tool
+ * error instead of guessing. See `./reason.ts`.
+ *
  * Every knob is optional; with no configuration the plugin only repairs output
  * and keeps the main model as the reviewer.
  *
@@ -31,11 +38,12 @@ import {
   createReviewStream,
   type Chunk,
 } from './repair.ts';
+import { createRejectionMessage, reasonOf, rejectionQuestion } from './reason.ts';
 
 /** Cordis plugin name used by Loader diagnostics. */
 export const name = 'auto-review-model-select';
 
-/** Only the LLM service is required. */
+/** Only the LLM service is required; the approval seam is used opportunistically. */
 export const inject = ['llm'];
 
 /** One live config field projected by a volatile schema entry. */
@@ -56,6 +64,7 @@ export interface HostConfig {
   repair?: Configured<boolean>;
   retry?: Configured<number>;
   fallback?: Configured<string>;
+  askReason?: Configured<boolean>;
 }
 
 /** The request fields this plugin reads or rewrites. */
@@ -69,6 +78,45 @@ export interface GenerateOptions {
   [extra: string]: unknown;
 }
 
+/** The subset of a live Agent this plugin touches. */
+export interface AgentLike {
+  /** Session identity and metadata, read only for the subagent origin flag. */
+  session?: { header?: { origin?: string } };
+  /** Queue model-facing context for the next pre-step. */
+  inject?(message: unknown): void;
+}
+
+/** One `approval/request` dispatch, as the seam hands it to an answerer. */
+export interface ApprovalRequestLike {
+  /** Tool the question is about. */
+  toolName?: string;
+  /** Correlated tool call; absent for non-tool consent requests. */
+  callId?: string;
+  /** The asking agent. */
+  agent?: AgentLike;
+  /** Withdrawal of the question. */
+  signal?: AbortSignal;
+}
+
+/** The `userQuestions` service face this plugin uses. */
+export interface UserQuestionsLike {
+  ask(request: {
+    agent: unknown;
+    questions: readonly { id: string; question: string; detail?: string }[];
+    signal?: AbortSignal;
+  }): Promise<unknown>;
+}
+
+/** A context that owns registrations made inside `ctx.inject(...)`. */
+export interface ScopedHostContext {
+  effect(execute: () => void | (() => void), label?: string): void;
+  on(
+    event: 'approval/request',
+    listener: (request: ApprovalRequestLike, next: () => Promise<unknown>) => Promise<unknown>,
+    options?: { prepend?: boolean },
+  ): () => void;
+}
+
 /** The Host context surface this plugin uses. */
 export interface HostContext {
   effect(execute: () => void | (() => void), label?: string): void;
@@ -76,6 +124,9 @@ export interface HostContext {
     event: 'llm/stream',
     listener: (options: GenerateOptions, next: () => AsyncIterable<Chunk>) => AsyncIterable<Chunk>,
   ): () => void;
+  /** Start a child scope that waits for the named services. */
+  inject(deps: string[], callback: (scope: ScopedHostContext) => void): unknown;
+  get(name: string): unknown;
   llm: { stream(options: GenerateOptions): AsyncIterable<Chunk> };
 }
 
@@ -126,6 +177,16 @@ function text(value: Configured<string> | undefined): string {
  * @param config - the row's configuration.
  */
 export function apply(ctx: HostContext, config: HostConfig = {}): void {
+  installReview(ctx, config);
+  installReason(ctx, config);
+}
+
+/**
+ * Rewrite the reviewer route and normalize its decision stream.
+ * @param ctx - calling plugin context.
+ * @param config - the row's configuration.
+ */
+function installReview(ctx: HostContext, config: HostConfig): void {
   const route = (): { provider: string; model: string } | undefined => {
     const provider = text(config.provider);
     const model = text(config.model);
@@ -184,6 +245,100 @@ export function apply(ctx: HostContext, config: HostConfig = {}): void {
 }
 
 /**
+ * Ask one question after a rejection and inject the answer.
+ *
+ * The listener is registered with `prepend`, so it wraps every other answerer —
+ * including the browser card that produces the human outcome — and sees the
+ * rejection before `dsh-tools` turns it into a bare tool error. Asking happens
+ * before that error is produced, which is what puts the reason in the same next
+ * step the model reads the error in.
+ *
+ * A rejection with no answer, a skipped question, a withdrawn approval, a
+ * subagent caller, or an absent question channel all settle exactly as the
+ * plain rejection would: the feature adds an explanation when one exists and
+ * never withholds or reshapes the decision itself. The question has no
+ * deadline — a half-typed reason is worth nothing — so a cancelled turn, not
+ * the clock, is what closes an unanswered card.
+ *
+ * @param ctx - calling plugin context.
+ * @param config - the row's configuration.
+ */
+function installReason(ctx: HostContext, config: HostConfig): void {
+  /** One question at a time: the composer seat holds one pending request. */
+  let asking = false;
+
+  /** Wrap one decision: a rejection may gain a reason, nothing else changes. */
+  const explain = async (
+    request: ApprovalRequestLike | undefined,
+    next: () => Promise<unknown>,
+  ): Promise<unknown> => {
+    const outcome = await next();
+    if (outcome !== 'rejected') return outcome;
+    // Only the call that takes the one question slot may release it: a rejection
+    // turned away below must not clear a question it never owned.
+    let claimed = false;
+    try {
+      if (asking) return outcome;
+      if (!flag(config.enabled, true) || !flag(config.askReason, true)) return outcome;
+      if (request === null || typeof request !== 'object') return outcome;
+      // Only tool calls: a consent prompt for an application or a computer-use
+      // session has no correlated call, and its wording is not ours to extend.
+      const agent = request.agent;
+      if (typeof request.callId !== 'string' || agent === undefined) return outcome;
+      // A subagent cannot own a human question; the reason would land on the
+      // wrong agent and the seam refuses its answer anyway.
+      if (agent.session?.header?.origin === 'subagent') return outcome;
+      if (typeof agent.inject !== 'function') return outcome;
+      const questions = serviceOf<UserQuestionsLike>(ctx, 'userQuestions');
+      if (questions === undefined) return outcome;
+
+      const toolName = typeof request.toolName === 'string' && request.toolName !== '' ? request.toolName : 'tool';
+      asking = true;
+      claimed = true;
+      // No deadline: a reason typed halfway is worth nothing, and the human can
+      // always skip. The approval's own signal is the only withdrawal, so a
+      // cancelled turn closes the card instead of leaving it open.
+      const answer = await questions.ask({
+        agent,
+        questions: [rejectionQuestion(toolName)],
+        ...(request.signal === undefined ? {} : { signal: request.signal }),
+      });
+      const reason = reasonOf(answer);
+      // A withdrawal that landed while the answer was travelling has already
+      // cleared this turn's inbox; injecting now would park the reason for an
+      // unrelated later request.
+      if (reason !== undefined && request.signal?.aborted !== true) {
+        agent.inject?.(createRejectionMessage(toolName, reason, newMessageId()));
+      }
+    } catch {
+      // An absent answerer, an aborted question, a disconnect, or a bug: the
+      // rejection stands unexplained, exactly as it would without this plugin.
+    } finally {
+      if (claimed) asking = false;
+    }
+    return outcome;
+  };
+
+  ctx.inject(['userQuestions'], (scope) => {
+    scope.effect(
+      () => scope.on('approval/request', (request, next) => explain(request, next), { prepend: true }),
+      'auto-review-model-select: rejection reason',
+    );
+  });
+}
+
+/** Resolve one optional service from the context, tolerating its absence. */
+function serviceOf<T>(ctx: { get(name: string): unknown }, name: string): T | undefined {
+  const service = ctx.get(name);
+  return service === null || service === undefined ? undefined : (service as T);
+}
+
+/** Mint one message identity for an injected context message. */
+function newMessageId(): string {
+  return crypto.randomUUID();
+}
+
+/**
  * Configuration schema. Volatile fields update in place, so a settings change
  * applies to the next reviewed call without restarting the plugin.
  */
@@ -196,4 +351,5 @@ export const Config = z.object({
   repair: z.boolean().default(true).volatile(),
   retry: z.number().default(1).volatile(),
   fallback: z.string().default('deny').volatile(),
+  askReason: z.boolean().default(true).volatile(),
 });

@@ -351,7 +351,7 @@ interface FinishChunk {
 type Chunk = TextDelta | ReasoningDelta | BlockStart | BlockEnd | ToolCallDelta | UsageChunk | FinishChunk;
 /** Cordis plugin name used by Loader diagnostics. */
 declare const name = "auto-review-model-select";
-/** Only the LLM service is required. */
+/** Only the LLM service is required; the approval seam is used opportunistically. */
 declare const inject: string[];
 /** One live config field projected by a volatile schema entry. */
 interface VolatileRef<T> {
@@ -369,6 +369,7 @@ interface HostConfig {
   repair?: Configured<boolean>;
   retry?: Configured<number>;
   fallback?: Configured<string>;
+  askReason?: Configured<boolean>;
 }
 /** The request fields this plugin reads or rewrites. */
 interface GenerateOptions {
@@ -380,10 +381,54 @@ interface GenerateOptions {
   reasoningEffort?: string;
   [extra: string]: unknown;
 }
+/** The subset of a live Agent this plugin touches. */
+interface AgentLike {
+  /** Session identity and metadata, read only for the subagent origin flag. */
+  session?: {
+    header?: {
+      origin?: string;
+    };
+  };
+  /** Queue model-facing context for the next pre-step. */
+  inject?(message: unknown): void;
+}
+/** One `approval/request` dispatch, as the seam hands it to an answerer. */
+interface ApprovalRequestLike {
+  /** Tool the question is about. */
+  toolName?: string;
+  /** Correlated tool call; absent for non-tool consent requests. */
+  callId?: string;
+  /** The asking agent. */
+  agent?: AgentLike;
+  /** Withdrawal of the question. */
+  signal?: AbortSignal;
+}
+/** The `userQuestions` service face this plugin uses. */
+interface UserQuestionsLike {
+  ask(request: {
+    agent: unknown;
+    questions: readonly {
+      id: string;
+      question: string;
+      detail?: string;
+    }[];
+    signal?: AbortSignal;
+  }): Promise<unknown>;
+}
+/** A context that owns registrations made inside `ctx.inject(...)`. */
+interface ScopedHostContext {
+  effect(execute: () => void | (() => void), label?: string): void;
+  on(event: 'approval/request', listener: (request: ApprovalRequestLike, next: () => Promise<unknown>) => Promise<unknown>, options?: {
+    prepend?: boolean;
+  }): () => void;
+}
 /** The Host context surface this plugin uses. */
 interface HostContext {
   effect(execute: () => void | (() => void), label?: string): void;
   on(event: 'llm/stream', listener: (options: GenerateOptions, next: () => AsyncIterable<Chunk>) => AsyncIterable<Chunk>): () => void;
+  /** Start a child scope that waits for the named services. */
+  inject(deps: string[], callback: (scope: ScopedHostContext) => void): unknown;
+  get(name: string): unknown;
   llm: {
     stream(options: GenerateOptions): AsyncIterable<Chunk>;
   };
@@ -407,6 +452,7 @@ declare const Config: Schema<Schemastery.ObjectS<NoInfer<{
   repair: Schema<boolean, boolean, "volatile-defined">;
   retry: Schema<number, number, "volatile-defined">;
   fallback: Schema<string, string, "volatile-defined">;
+  askReason: Schema<boolean, boolean, "volatile-defined">;
 }>>, Schemastery.ObjectT<NoInfer<{
   enabled: Schema<boolean, boolean, "volatile-defined">;
   provider: Schema<string, string, "volatile-defined">;
@@ -416,6 +462,7 @@ declare const Config: Schema<Schemastery.ObjectS<NoInfer<{
   repair: Schema<boolean, boolean, "volatile-defined">;
   retry: Schema<number, number, "volatile-defined">;
   fallback: Schema<string, string, "volatile-defined">;
+  askReason: Schema<boolean, boolean, "volatile-defined">;
 }>>, "plain">;
-export { Config, GenerateOptions, HostConfig, HostContext, apply, inject, name };
+export { AgentLike, ApprovalRequestLike, Config, GenerateOptions, HostConfig, HostContext, ScopedHostContext, UserQuestionsLike, apply, inject, name };
 //# sourceMappingURL=index.d.ts.map

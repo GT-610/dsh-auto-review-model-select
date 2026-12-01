@@ -58,7 +58,10 @@ const en = {
 	retryOnce: "1 retry",
 	retryTwice: "2 retries",
 	modelPlaceholder: "model id, for example deepseek-flash",
-	providerPlaceholder: "provider route, for example deepseek-account"
+	providerPlaceholder: "provider route, for example deepseek-account",
+	reason: "Rejection reason",
+	askReason: "Ask me why after I reject",
+	askReasonHint: "A rejection can only say no, so the model would guess your intent. After it, one short question puts your reason into the model’s next step. The question never times out: skip it to settle the rejection at once."
 };
 const DICTS = {
 	en,
@@ -93,7 +96,10 @@ const DICTS = {
 		retryOnce: "1 次",
 		retryTwice: "2 次",
 		modelPlaceholder: "模型 id，例如 deepseek-flash",
-		providerPlaceholder: "提供方路由，例如 deepseek-account"
+		providerPlaceholder: "提供方路由，例如 deepseek-account",
+		reason: "拒绝理由",
+		askReason: "我拒绝后，问一句为什么",
+		askReasonHint: "审批只能答“允许/拒绝”，模型只能猜你的意图。拒绝后补一句理由，它就会进入模型下一步的上下文；提问不设时限，不想写就点「跳过」。"
 	},
 	ja: en,
 	es: en,
@@ -505,6 +511,25 @@ function Panel({ t, ctx, form }) {
 						})
 					})
 				]
+			}),
+			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				style: style.group,
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h5", {
+					style: style.groupTitle,
+					children: t("reason")
+				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row, {
+					label: t("askReason"),
+					hint: t("askReasonHint"),
+					children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("label", {
+						style: style.check,
+						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
+							type: "checkbox",
+							checked: value.askReason !== false,
+							disabled,
+							onChange: (event) => void commit("askReason", event.target.checked)
+						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("askReason") })]
+					})
+				})]
 			}),
 			failure === null ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 				style: style.error,

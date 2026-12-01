@@ -2,7 +2,7 @@
 
 # dsh-auto-review-model-select
 
-让 DeepSeek Harness 的「自动审查」改用指定模型，并把不合规的裁决输出就地修正。
+让 DeepSeek Harness 的「自动审查」改用指定模型、把不合规的裁决输出就地修正，并让「拒绝」能带上一句理由。
 
 ## 为什么需要
 
@@ -19,6 +19,22 @@ DSH 的 Auto review 是**逐调用**的模型授权门：每次工具调用执�
 2. **格式提醒**：在 reviewer 的 system prompt 末尾再强调一次 JSON 协议。
 3. **修复输出**：在流层面把回复归一化——容忍夹叙、代码围栏、多余 `reason`、`low + deny`、`high + allow`、`max-tokens` 截断、甚至被写成 tool call 的裁决。
 4. **失败兜底**：确实读不出裁决、或审查请求本身就没成功（限流、连接中断）时，默认降级为 `medium + deny`，在 `ask` 审批策略下变成一次普通审批弹窗，而不是让工具调用直接失败。审查器不可用只影响这一次裁决，不会把整轮工具调用全部拦下。
+5. **拒绝理由**：你拒绝一次工具调用后，插件追问一句「为什么」，答案会作为上下文进入模型下一步——和那条 `the user rejected tool "bash"` 报错一起被读到，而不是让模型自己猜。
+
+## 拒绝理由
+
+审批的答复词表是封闭的：answerer 只能返回 `allowed-once`、`rejected`、`cancelled`、`unavailable`，而 `dsh-tools` 把 `rejected` 变成一句固定的 `the user rejected tool "<name>"`。所以「拒绝」本身带不了任何文字，模型看到的只有一个「不」，下一步的方向全靠猜——猜错了就整轮跑偏。
+
+插件在 `approval/request` waterfall 前面挂一层（`prepend`），因此它包住浏览器那张审批卡：
+
+1. 你在审批卡上点「拒绝」；
+2. 插件在工具调用真正被结算**之前**，通过 `userQuestions` 追问一句「为什么拒绝这次调用？」；
+3. 你输入理由（或直接留空跳过）；
+4. 理由被 `agent.inject()` 成一条 `notice` 形式的上下文，进入模型下一步；随后拒绝照常结算。
+
+时序是这件事的关键：问题在拒绝结算前问完，理由和那条报错落在同一份请求里。事后再补理由没有意义——模型那时候已经按「不」走过一步了。
+
+提问**不设时限**：写到一半被打断的理由等于没写，所以只有你提交、点「跳过」、或取消这一轮才会结束。跳过、没有答案渠道、或者调用来自 subagent 时，都按普通拒绝结算，绝不影响决定本身。
 
 ## 安装
 
@@ -60,7 +76,7 @@ ln -s "$PWD" ~/.dsh/profiles/<profile>/node_modules/dsh-auto-review-model-select
 New-Item -ItemType SymbolicLink -Path "$env:USERPROFILE\.dsh\profiles\<profile>\node_modules\dsh-auto-review-model-select" -Target (Get-Location)
 ```
 
-之后运行 `pnpm dev`（`tsdown --watch`）。客户端改动刷新页面即可；Host 半边（`src/index.ts`、`src/repair.ts`）改动需要重启 DSH。
+之后运行 `pnpm dev`（`tsdown --watch`）。客户端改动刷新页面即可；Host 半边（`src/index.ts`、`src/repair.ts`、`src/reason.ts`）改动需要重启 DSH。
 
 ## 配置
 
@@ -74,6 +90,7 @@ New-Item -ItemType SymbolicLink -Path "$env:USERPROFILE\.dsh\profiles\<profile>\
 | `repair` | `true` | 是否归一化裁决输出 |
 | `retry` | `1` | 完全读不出裁决时重问几次（0–2） |
 | `fallback` | `"deny"` | 读不出裁决或审查请求失败时：`deny` 转人工审批，`fail` 让调用失败 |
+| `askReason` | `true` | 你拒绝一次工具调用后，是否追问一句理由 |
 
 `provider` 和 `model` 要一起填写：只填其中一个时按「跟随主模型」处理，不会只换一半。
 
@@ -87,6 +104,7 @@ New-Item -ItemType SymbolicLink -Path "$env:USERPROFILE\.dsh\profiles\<profile>\
 - 解析顺序：先整段 `JSON.parse`；失败则扫描文本里平衡的 `{}`/`[]`（代码围栏、夹叙、数组包装都在这一步被顺带容忍），取最后一个合法形状。
 - 归一化：`allow` 一律去掉 `reason`；`low + deny` 变 `medium + deny`（保留拒绝）；`high + allow` 变 `high + deny`（fail-closed）。
 - 错误处理：provider 报错（限流、连接中断）不是协议问题——没有回复可读，也没有格式可纠，所以不消耗重试，直接走 `fallback`；失败原因会写进审批弹窗。`aborted` 原样透传，因为那是调用方自己取消的，不该在取消之后弹出一个审批框。
+- 拒绝理由走另一个方向：`prepend` 的 `approval/request` 监听包住其它 answerer，拿到 `rejected` 后经 `ctx.userQuestions.ask()` 问一句，再把答案用 `agent.inject()` 送进下一步。注入的消息用本插件自己的 source kind（`rejection-reason`）+ `notice` 形式，所以它是一条上下文记录，不是一个会另起一轮的用户消息。
 
 ## 已知限制
 
@@ -94,6 +112,12 @@ New-Item -ItemType SymbolicLink -Path "$env:USERPROFILE\.dsh\profiles\<profile>\
 - 换到另一个 provider 会丢掉审查请求的前缀缓存，长会话下审查成本会上升。
 - `run_code` 程序内部的直接 Node 副作用本来就不在 Auto review 范围内，本插件也不覆盖。
 - `retry` 每次最多追加 2 次审查请求，长会话下会放大审查成本。
+- 拒绝理由是**追加的一步**，不是审批卡里的输入框：审批答复的词表封闭，插件没有顺手夹带文字的通道。代价是拒绝后多问一句，可以直接跳过。
+- 追问不设超时：不回答、也不跳过时，这次拒绝会一直挂着（这一轮也因此停在那里）。取消这一轮就关掉问题，拒绝随即结算。
+- 同一时刻只问一个问题：上一个理由还没答完时，后来的拒绝不再追问，直接按普通拒绝结算。
+- 只对带 `callId` 的**工具调用**追问。应用授权、computer-use 授权这类没有关联调用的问题不改写。
+- subagent 会话里的拒绝不追问：人工问题必须由 live root 会话持有。
+- 追问文案只有中文：Host 侧拿不到浏览器的界面语言，按会话猜语言只会在最需要准确的地方猜错，所以这里只保留一种语言，文本就在 `src/reason.ts` 一个地方。
 
 ## 开发
 

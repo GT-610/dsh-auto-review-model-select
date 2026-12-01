@@ -36,6 +36,13 @@ function harness(adapter) {
       const cleanup = fn();
       return typeof cleanup === 'function' ? cleanup : () => {};
     },
+    /** These tests read the review path only; no question seam is composed. */
+    inject() {
+      return {};
+    },
+    get() {
+      return undefined;
+    },
     llm: {
       stream(options) {
         return listener === undefined ? adapter(options) : listener(options, () => adapter(options));

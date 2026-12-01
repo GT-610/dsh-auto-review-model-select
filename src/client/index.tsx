@@ -54,6 +54,10 @@ const en: Record<string, string> = {
   retryTwice: '2 retries',
   modelPlaceholder: 'model id, for example deepseek-flash',
   providerPlaceholder: 'provider route, for example deepseek-account',
+  reason: 'Rejection reason',
+  askReason: 'Ask me why after I reject',
+  askReasonHint:
+    'A rejection can only say no, so the model would guess your intent. After it, one short question puts your reason into the model’s next step. The question never times out: skip it to settle the rejection at once.',
 };
 
 const zh: Record<string, string> = {
@@ -89,6 +93,10 @@ const zh: Record<string, string> = {
   retryTwice: '2 次',
   modelPlaceholder: '模型 id，例如 deepseek-flash',
   providerPlaceholder: '提供方路由，例如 deepseek-account',
+  reason: '拒绝理由',
+  askReason: '我拒绝后，问一句为什么',
+  askReasonHint:
+    '审批只能答“允许/拒绝”，模型只能猜你的意图。拒绝后补一句理由，它就会进入模型下一步的上下文；提问不设时限，不想写就点「跳过」。',
 };
 
 const DICTS: Record<string, Record<string, string>> = {
@@ -481,6 +489,21 @@ function Panel({ t, ctx, form }: PanelProps): ReactElement {
             <option value="deny">{t('fallbackDeny')}</option>
             <option value="fail">{t('fallbackFail')}</option>
           </select>
+        </Row>
+      </div>
+
+      <div style={style.group}>
+        <h5 style={style.groupTitle}>{t('reason')}</h5>
+        <Row label={t('askReason')} hint={t('askReasonHint')}>
+          <label style={style.check}>
+            <input
+              type="checkbox"
+              checked={value.askReason !== false}
+              disabled={disabled}
+              onChange={(event) => void commit('askReason', event.target.checked)}
+            />
+            <span>{t('askReason')}</span>
+          </label>
         </Row>
       </div>
 
