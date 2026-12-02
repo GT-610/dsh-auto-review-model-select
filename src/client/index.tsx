@@ -336,8 +336,12 @@ function Panel({ t, form, loadCatalog }: PanelProps): ReactElement {
 
   const disabled = !state.writable || state.saving;
   const groups = catalog?.groups ?? [];
-  const provider = state.provider.text;
-  const model = state.model.text;
+  // The controls show the value the save writes: drafts are trimmed the same way
+  // `plan()` trims them, so a typed space cannot make a served model look
+  // unknown at compare time.
+  const provider = state.provider.text.trim();
+  const model = state.model.text.trim();
+  const effortText = state.reasoningEffort.text.trim();
   const group = groups.find((candidate) => candidate.id === provider);
   const selectedModel = group?.models.find((candidate) => candidate.id === model);
   const efforts = selectedModel?.reasoning?.efforts ?? [];
@@ -350,16 +354,18 @@ function Panel({ t, form, loadCatalog }: PanelProps): ReactElement {
    * @param modelAfter - model the route now names.
    */
   const settleRoute = (providerAfter: string, modelAfter: string): void => {
-    if (providerAfter === '' || catalogUnavailable) return;
-    const models = groups.find((candidate) => candidate.id === providerAfter)?.models ?? [];
-    if (modelAfter !== '' && !models.some((candidate) => candidate.id === modelAfter)) {
+    const providerId = providerAfter.trim();
+    const modelId = modelAfter.trim();
+    if (providerId === '' || catalogUnavailable) return;
+    const models = groups.find((candidate) => candidate.id === providerId)?.models ?? [];
+    if (modelId !== '' && !models.some((candidate) => candidate.id === modelId)) {
       form.edit('model', '');
-      if (form.getSnapshot().reasoningEffort.text !== '') form.edit('reasoningEffort', '');
+      if (form.getSnapshot().reasoningEffort.text.trim() !== '') form.edit('reasoningEffort', '');
       return;
     }
-    if (modelAfter === '') return;
-    const offered = models.find((candidate) => candidate.id === modelAfter)?.reasoning?.efforts ?? [];
-    const effort = form.getSnapshot().reasoningEffort.text;
+    if (modelId === '') return;
+    const offered = models.find((candidate) => candidate.id === modelId)?.reasoning?.efforts ?? [];
+    const effort = form.getSnapshot().reasoningEffort.text.trim();
     if (effort !== '' && !offered.some((candidate) => candidate.id === effort)) {
       form.edit('reasoningEffort', '');
     }
@@ -489,7 +495,7 @@ function Panel({ t, form, loadCatalog }: PanelProps): ReactElement {
             >
               {describedBy => (
                 <select
-                  id="plugin-config-auto-review-effort" className="ar-select" value={state.reasoningEffort.text}
+                  id="plugin-config-auto-review-effort" className="ar-select" value={effortText}
                   disabled={disabled} aria-describedby={describedBy}
                   onChange={(event) => { form.edit('reasoningEffort', event.target.value); }}
                 >

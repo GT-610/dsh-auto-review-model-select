@@ -793,3 +793,37 @@ test('leaves an unrelated save out of the route check', async () => {
 
   assert.deepEqual(opsOf(form.mutates[0].ops), [{ op: 'set', path: ['repair'], value: false }]);
 });
+
+test('matches an untrimmed model draft to the catalog it saves as', async () => {
+  let calls = 0;
+  const box = harness({
+    value: { provider: 'prov-a' },
+    remote: {
+      modelCatalog: async () => {
+        calls += 1;
+        if (calls === 1) throw new Error('host not ready');
+        return {
+          ok: true,
+          value: { groups: [{ id: 'prov-a', name: 'A', models: [{ id: 'model-b', name: 'MB' }] }] },
+        };
+      },
+    },
+  });
+  const plugin = loadPlugin();
+  const tree = await mount(plugin, box);
+
+  // Typed while the catalog was unavailable, so the draft keeps its spaces.
+  await change(inputById(tree, 'plugin-config-auto-review-model'), ' model-b ');
+
+  await click(buttonByText(tree, 't:reloadCatalog'));
+  assert.equal(
+    selectById(tree, 'plugin-config-auto-review-model').props.value,
+    'model-b',
+    'the reloaded picker shows the trimmed id the save will write',
+  );
+
+  await click(buttonByText(tree, 't:save'));
+  assert.deepEqual(opsOf(box.mutates), [
+    { ops: [{ op: 'set', path: ['model'], value: 'model-b' }], at: 4 },
+  ], 'the served model survives the compatibility check');
+});

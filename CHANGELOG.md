@@ -41,6 +41,8 @@ _Nothing yet._
 - A save that changes the route re-checks it against the configuration the Host
   holds now, so a concurrent change to the model cannot be written alongside a
   staged provider that does not serve it.
+- A provider or model typed with surrounding spaces is compared after trimming,
+  so it saves as the trimmed id instead of being cleared as unknown.
 - A `retry` value written outside 0–2 in `cordis.patch.yml` now shows in the
   picker as a disabled entry instead of leaving the control blank.
 

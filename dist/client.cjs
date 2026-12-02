@@ -634,8 +634,9 @@ function Panel({ t, form, loadCatalog }) {
 	}, [attempt, loadCatalog]);
 	const disabled = !state.writable || state.saving;
 	const groups = catalog?.groups ?? [];
-	const provider = state.provider.text;
-	const model = state.model.text;
+	const provider = state.provider.text.trim();
+	const model = state.model.text.trim();
+	const effortText = state.reasoningEffort.text.trim();
 	const group = groups.find((candidate) => candidate.id === provider);
 	const selectedModel = group?.models.find((candidate) => candidate.id === model);
 	const efforts = selectedModel?.reasoning?.efforts ?? [];
@@ -648,16 +649,18 @@ function Panel({ t, form, loadCatalog }) {
 	* @param modelAfter - model the route now names.
 	*/
 	const settleRoute = (providerAfter, modelAfter) => {
-		if (providerAfter === "" || catalogUnavailable) return;
-		const models = groups.find((candidate) => candidate.id === providerAfter)?.models ?? [];
-		if (modelAfter !== "" && !models.some((candidate) => candidate.id === modelAfter)) {
+		const providerId = providerAfter.trim();
+		const modelId = modelAfter.trim();
+		if (providerId === "" || catalogUnavailable) return;
+		const models = groups.find((candidate) => candidate.id === providerId)?.models ?? [];
+		if (modelId !== "" && !models.some((candidate) => candidate.id === modelId)) {
 			form.edit("model", "");
-			if (form.getSnapshot().reasoningEffort.text !== "") form.edit("reasoningEffort", "");
+			if (form.getSnapshot().reasoningEffort.text.trim() !== "") form.edit("reasoningEffort", "");
 			return;
 		}
-		if (modelAfter === "") return;
-		const offered = models.find((candidate) => candidate.id === modelAfter)?.reasoning?.efforts ?? [];
-		const effort = form.getSnapshot().reasoningEffort.text;
+		if (modelId === "") return;
+		const offered = models.find((candidate) => candidate.id === modelId)?.reasoning?.efforts ?? [];
+		const effort = form.getSnapshot().reasoningEffort.text.trim();
 		if (effort !== "" && !offered.some((candidate) => candidate.id === effort)) form.edit("reasoningEffort", "");
 	};
 	const chooseProvider = (next) => {
@@ -838,7 +841,7 @@ function Panel({ t, form, loadCatalog }) {
 						children: (describedBy) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("select", {
 							id: "plugin-config-auto-review-effort",
 							className: "ar-select",
-							value: state.reasoningEffort.text,
+							value: effortText,
 							disabled,
 							"aria-describedby": describedBy,
 							onChange: (event) => {
