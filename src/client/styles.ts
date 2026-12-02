@@ -81,7 +81,7 @@ export const STYLES = `
 
 /* A switch row: the copy on the left, the control on the right. */
 [${SCOPE}] .ar-row { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 10px 0; }
-[${SCOPE}] .ar-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+[${SCOPE}] .ar-text { display: flex; flex-direction: column; flex: 1 1 auto; gap: 4px; min-width: 0; }
 [${SCOPE}] .ar-title { font-size: 13px; font-weight: 500; line-height: 1.5; color: var(--dsw-alias-label-primary); }
 [${SCOPE}] .ar-desc { margin: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
 

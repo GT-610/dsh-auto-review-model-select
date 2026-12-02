@@ -87,14 +87,19 @@ const BOOLEAN_FIELD: FieldSpec = {
     : text === 'false' ? { kind: 'set', value: false } : undefined),
 };
 
-/** A free-text field; an empty draft clears it. */
+/**
+ * A free-text field.
+ *
+ * An empty draft stores the empty string rather than clearing the override:
+ * empty is a real value for every field this spec covers (`provider` and
+ * `model` mean "follow the main model", `reasoningEffort` means "model
+ * default"), so clearing the control must survive a composition-layer default.
+ * Removing the override is the reset control's job.
+ */
 function textField(): FieldSpec {
   return {
     format: value => (typeof value === 'string' ? value : ''),
-    parse: (text) => {
-      const trimmed = text.trim();
-      return trimmed === '' ? { kind: 'clear' } : { kind: 'set', value: trimmed };
-    },
+    parse: text => ({ kind: 'set', value: text.trim() }),
   };
 }
 
@@ -234,7 +239,11 @@ export class ReviewSettingsForm {
    * Write every staged edit as one mutation, then re-read what the Host accepted.
    *
    * A save the Host refuses keeps its drafts: the reader can correct them
-   * instead of retyping, and the card says the write did not land.
+   * instead of retyping, and the card says the write did not land. The next
+   * attempt fences at the latest revision rather than the one the drafts were
+   * staged against — a stale fence would refuse every retry, so keeping the
+   * drafts would be pointless. Only the fields the reader staged are written,
+   * so a concurrent change to another field is untouched.
    * @returns settlement once the write and the recovery read are done.
    */
   async save(): Promise<void> {
@@ -255,6 +264,9 @@ export class ReviewSettingsForm {
       this.failed = true;
     } finally {
       this.saving = false;
+      // A refused save must not pin the next attempt to a revision the Host
+      // has already moved past.
+      if (this.failed) this.revisionAtStaging = undefined;
       this.publish();
     }
   }

@@ -253,16 +253,20 @@ function ControlField(props: {
 }
 
 /**
- * A switch row: the copy on the left, the control on the right.
- * @param props - the row's copy, its state, and what a toggle asks for.
+ * A switch row: the copy on the left, the override controls and the switch on
+ * the right.
+ * @param props - the row's copy, its field state, its reset, and what a toggle asks for.
  * @returns the row.
  */
 function SwitchRow(props: {
   label: string;
   hint: string;
   checked: boolean;
+  state: FieldState;
   disabled: boolean;
+  t: Translate;
   onChange: (next: boolean) => void;
+  onReset: () => void;
 }): ReactElement {
   return (
     <div className="ar-row">
@@ -270,6 +274,16 @@ function SwitchRow(props: {
         <span className="ar-title">{props.label}</span>
         <p className="ar-desc">{props.hint}</p>
       </div>
+      {props.state.overridden
+        ? (
+          <span className="ar-badges">
+            <Tag tone="neutral">{props.t('overridden')}</Tag>
+            <button type="button" className="ar-reset" disabled={props.disabled} onClick={props.onReset}>
+              {props.t('reset')}
+            </button>
+          </span>
+        )
+        : null}
       <Switch
         checked={props.checked}
         label={props.label}
@@ -329,35 +343,54 @@ function Panel({ t, form, loadCatalog }: PanelProps): ReactElement {
   const efforts = selectedModel?.reasoning?.efforts ?? [];
   const catalogUnavailable = catalog === null;
   /**
-   * Clear a staged effort the chosen model does not offer: an effort belongs to
-   * a model, and keeping a stale one would send the reviewer a level its route
-   * never declared.
-   * @param providerId - the provider the model was chosen under.
-   * @param modelId - the model now selected.
+   * Stage the clears a route change implies: a model the provider does not
+   * serve falls back to the main model, and an effort the chosen model does
+   * not offer falls back to the model default. Compatible selections stay.
+   * @param providerAfter - provider the route now names.
+   * @param modelAfter - model the route now names.
    */
-  const clearUnservedEffort = (providerId: string, modelId: string): void => {
-    const choice = state.reasoningEffort.text;
-    if (choice === '') return;
-    const models = groups.find((candidate) => candidate.id === providerId)?.models ?? [];
-    const offered = models.find((candidate) => candidate.id === modelId)?.reasoning?.efforts ?? [];
-    if (!offered.some((effort) => effort.id === choice)) form.edit('reasoningEffort', '');
+  const settleRoute = (providerAfter: string, modelAfter: string): void => {
+    if (providerAfter === '' || catalogUnavailable) return;
+    const models = groups.find((candidate) => candidate.id === providerAfter)?.models ?? [];
+    if (modelAfter !== '' && !models.some((candidate) => candidate.id === modelAfter)) {
+      form.edit('model', '');
+      if (form.getSnapshot().reasoningEffort.text !== '') form.edit('reasoningEffort', '');
+      return;
+    }
+    if (modelAfter === '') return;
+    const offered = models.find((candidate) => candidate.id === modelAfter)?.reasoning?.efforts ?? [];
+    const effort = form.getSnapshot().reasoningEffort.text;
+    if (effort !== '' && !offered.some((candidate) => candidate.id === effort)) {
+      form.edit('reasoningEffort', '');
+    }
   };
 
   const chooseProvider = (next: string): void => {
     form.edit('provider', next);
-    if (next === '' || catalogUnavailable) return;
-    const served = groups.find((candidate) => candidate.id === next)?.models.some((candidate) => candidate.id === model) ?? false;
-    if (!served && model !== '') {
-      form.edit('model', '');
-      // The effort belonged to the model this provider change just dropped.
-      if (state.reasoningEffort.text !== '') form.edit('reasoningEffort', '');
-    }
+    settleRoute(next, form.getSnapshot().model.text);
+  };
+
+  const resetProvider = (): void => {
+    form.resetField('provider');
+    const after = form.getSnapshot();
+    settleRoute(after.provider.text, after.model.text);
+  };
+
+  const chooseModel = (next: string): void => {
+    form.edit('model', next);
+    settleRoute(form.getSnapshot().provider.text, next);
+  };
+
+  const resetModel = (): void => {
+    form.resetField('model');
+    const after = form.getSnapshot();
+    settleRoute(after.provider.text, after.model.text);
   };
 
   const providerField = (
     <ControlField
       id="plugin-config-auto-review-provider" label={t('provider')} hint={t('providerHint')} state={state.provider}
-      disabled={disabled} t={t} onReset={() => { form.resetField('provider'); }}
+      disabled={disabled} t={t} onReset={resetProvider}
     >
       {describedBy => (catalogUnavailable
         ? (
@@ -387,7 +420,7 @@ function Panel({ t, form, loadCatalog }: PanelProps): ReactElement {
   const modelField = (
     <ControlField
       id="plugin-config-auto-review-model" label={t('model')} hint={t('modelHint')} state={state.model}
-      disabled={disabled} t={t} onReset={() => { form.resetField('model'); }}
+      disabled={disabled} t={t} onReset={resetModel}
     >
       {describedBy => (catalogUnavailable
         ? (
@@ -395,22 +428,14 @@ function Panel({ t, form, loadCatalog }: PanelProps): ReactElement {
             id="plugin-config-auto-review-model" className="ar-input" type="text"
             value={state.model.text} placeholder={t('modelPlaceholder')}
             disabled={disabled || provider === ''} aria-describedby={describedBy}
-            onChange={(event) => {
-              const next = event.target.value;
-              form.edit('model', next);
-              if (next !== '') clearUnservedEffort(provider, next);
-            }}
+            onChange={(event) => { chooseModel(event.target.value); }}
           />
         )
         : (
           <select
             id="plugin-config-auto-review-model" className="ar-select" value={model}
             disabled={disabled || provider === ''} aria-describedby={describedBy}
-            onChange={(event) => {
-              const next = event.target.value;
-              form.edit('model', next);
-              if (next !== '') clearUnservedEffort(provider, next);
-            }}
+            onChange={(event) => { chooseModel(event.target.value); }}
           >
             <option value="">{t('followMain')}</option>
             {(group?.models ?? []).map(candidate => (
@@ -427,8 +452,10 @@ function Panel({ t, form, loadCatalog }: PanelProps): ReactElement {
       <SettingsForm labels={formLabels(t)} state={state} onSave={() => { void form.save(); }} onDiscard={() => { form.discard(); }}>
         <section className="ar-section">
           <SwitchRow
-            label={t('enabled')} hint={t('enabledHint')} checked={state.enabled.text !== 'false'} disabled={disabled}
+            label={t('enabled')} hint={t('enabledHint')} checked={state.enabled.text !== 'false'}
+            state={state.enabled} disabled={disabled} t={t}
             onChange={(next) => { form.edit('enabled', next ? 'true' : 'false'); }}
+            onReset={() => { form.resetField('enabled'); }}
           />
         </section>
         <section className="ar-section" aria-labelledby={sectionModelId}>
@@ -467,12 +494,16 @@ function Panel({ t, form, loadCatalog }: PanelProps): ReactElement {
         <section className="ar-section" aria-labelledby={sectionRepairId}>
           <h4 className="ar-section-title" id={sectionRepairId}>{t('sectionRepair')}</h4>
           <SwitchRow
-            label={t('repair')} hint={t('repairHint')} checked={state.repair.text !== 'false'} disabled={disabled}
+            label={t('repair')} hint={t('repairHint')} checked={state.repair.text !== 'false'}
+            state={state.repair} disabled={disabled} t={t}
             onChange={(next) => { form.edit('repair', next ? 'true' : 'false'); }}
+            onReset={() => { form.resetField('repair'); }}
           />
           <SwitchRow
-            label={t('hint')} hint={t('hintHint')} checked={state.hint.text !== 'false'} disabled={disabled}
+            label={t('hint')} hint={t('hintHint')} checked={state.hint.text !== 'false'}
+            state={state.hint} disabled={disabled} t={t}
             onChange={(next) => { form.edit('hint', next ? 'true' : 'false'); }}
+            onReset={() => { form.resetField('hint'); }}
           />
           <ControlField
             id="plugin-config-auto-review-retry" label={t('retry')} hint={t('retryHint')} state={state.retry}
@@ -513,8 +544,10 @@ function Panel({ t, form, loadCatalog }: PanelProps): ReactElement {
         <section className="ar-section" aria-labelledby={sectionReasonId}>
           <h4 className="ar-section-title" id={sectionReasonId}>{t('sectionReason')}</h4>
           <SwitchRow
-            label={t('askReason')} hint={t('askReasonHint')} checked={state.askReason.text !== 'false'} disabled={disabled}
+            label={t('askReason')} hint={t('askReasonHint')} checked={state.askReason.text !== 'false'}
+            state={state.askReason} disabled={disabled} t={t}
             onChange={(next) => { form.edit('askReason', next ? 'true' : 'false'); }}
+            onReset={() => { form.resetField('askReason'); }}
           />
         </section>
 

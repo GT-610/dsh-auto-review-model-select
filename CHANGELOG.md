@@ -29,9 +29,15 @@ _Nothing yet._
 
 ### Fixed
 
-- Choosing another model — or another provider that drops the current model —
-  now clears a staged reasoning effort the new model does not offer, so the
-  reviewer never receives a level its route did not declare.
+- Choosing another model or provider now clears a staged reasoning effort the
+  chosen route does not offer, so the reviewer never receives a level its route
+  did not declare. A Reset runs the same check.
+- Clearing the provider, model, or effort control saves an empty value instead
+  of removing the override, so "follow the main model" survives a
+  composition-layer default; only Reset re-inherits.
+- A save the Host refuses keeps its drafts and re-fences the next attempt at
+  the latest revision, so correcting a draft can land instead of every retry
+  meeting the same conflict.
 - A `retry` value written outside 0–2 in `cordis.patch.yml` now shows in the
   picker as a disabled entry instead of leaving the control blank.
 
@@ -167,7 +173,8 @@ _Nothing yet._
 - The plugin changes only the review request. The main model, the Auto sandbox
   and the approval semantics are untouched.
 
-[Unreleased]: https://github.com/GT-610/dsh-auto-review-model-select/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/GT-610/dsh-auto-review-model-select/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/GT-610/dsh-auto-review-model-select/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/GT-610/dsh-auto-review-model-select/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/GT-610/dsh-auto-review-model-select/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/GT-610/dsh-auto-review-model-select/compare/v0.1.0...v0.1.1

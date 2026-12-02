@@ -21,17 +21,22 @@ const BOOLEAN_FIELD = {
 		value: false
 	} : void 0
 };
-/** A free-text field; an empty draft clears it. */
+/**
+* A free-text field.
+*
+* An empty draft stores the empty string rather than clearing the override:
+* empty is a real value for every field this spec covers (`provider` and
+* `model` mean "follow the main model", `reasoningEffort` means "model
+* default"), so clearing the control must survive a composition-layer default.
+* Removing the override is the reset control's job.
+*/
 function textField() {
 	return {
 		format: (value) => typeof value === "string" ? value : "",
-		parse: (text) => {
-			const trimmed = text.trim();
-			return trimmed === "" ? { kind: "clear" } : {
-				kind: "set",
-				value: trimmed
-			};
-		}
+		parse: (text) => ({
+			kind: "set",
+			value: text.trim()
+		})
 	};
 }
 /** Every field, in the order the card renders them. */
@@ -169,7 +174,11 @@ var ReviewSettingsForm = class {
 	* Write every staged edit as one mutation, then re-read what the Host accepted.
 	*
 	* A save the Host refuses keeps its drafts: the reader can correct them
-	* instead of retyping, and the card says the write did not land.
+	* instead of retyping, and the card says the write did not land. The next
+	* attempt fences at the latest revision rather than the one the drafts were
+	* staged against — a stale fence would refuse every retry, so keeping the
+	* drafts would be pointless. Only the fields the reader staged are written,
+	* so a concurrent change to another field is untouched.
 	* @returns settlement once the write and the recovery read are done.
 	*/
 	async save() {
@@ -190,6 +199,7 @@ var ReviewSettingsForm = class {
 			this.failed = true;
 		} finally {
 			this.saving = false;
+			if (this.failed) this.revisionAtStaging = void 0;
 			this.publish();
 		}
 	}
@@ -341,7 +351,7 @@ const STYLES = `
 
 /* A switch row: the copy on the left, the control on the right. */
 [${SCOPE}] .ar-row { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 10px 0; }
-[${SCOPE}] .ar-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+[${SCOPE}] .ar-text { display: flex; flex-direction: column; flex: 1 1 auto; gap: 4px; min-width: 0; }
 [${SCOPE}] .ar-title { font-size: 13px; font-weight: 500; line-height: 1.5; color: var(--dsw-alias-label-primary); }
 [${SCOPE}] .ar-desc { margin: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
 
@@ -526,28 +536,45 @@ function ControlField(props) {
 	});
 }
 /**
-* A switch row: the copy on the left, the control on the right.
-* @param props - the row's copy, its state, and what a toggle asks for.
+* A switch row: the copy on the left, the override controls and the switch on
+* the right.
+* @param props - the row's copy, its field state, its reset, and what a toggle asks for.
 * @returns the row.
 */
 function SwitchRow(props) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 		className: "ar-row",
-		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-			className: "ar-text",
-			children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-				className: "ar-title",
-				children: props.label
-			}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-				className: "ar-desc",
-				children: props.hint
-			})]
-		}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Switch, {
-			checked: props.checked,
-			label: props.label,
-			disabled: props.disabled,
-			onChange: props.onChange
-		})]
+		children: [
+			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				className: "ar-text",
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+					className: "ar-title",
+					children: props.label
+				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+					className: "ar-desc",
+					children: props.hint
+				})]
+			}),
+			props.state.overridden ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+				className: "ar-badges",
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+					tone: "neutral",
+					children: props.t("overridden")
+				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+					type: "button",
+					className: "ar-reset",
+					disabled: props.disabled,
+					onClick: props.onReset,
+					children: props.t("reset")
+				})]
+			}) : null,
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Switch, {
+				checked: props.checked,
+				label: props.label,
+				disabled: props.disabled,
+				onChange: props.onChange
+			})
+		]
 	});
 }
 /**
@@ -597,24 +624,42 @@ function Panel({ t, form, loadCatalog }) {
 	const efforts = selectedModel?.reasoning?.efforts ?? [];
 	const catalogUnavailable = catalog === null;
 	/**
-	* Clear a staged effort the chosen model does not offer: an effort belongs to
-	* a model, and keeping a stale one would send the reviewer a level its route
-	* never declared.
-	* @param providerId - the provider the model was chosen under.
-	* @param modelId - the model now selected.
+	* Stage the clears a route change implies: a model the provider does not
+	* serve falls back to the main model, and an effort the chosen model does
+	* not offer falls back to the model default. Compatible selections stay.
+	* @param providerAfter - provider the route now names.
+	* @param modelAfter - model the route now names.
 	*/
-	const clearUnservedEffort = (providerId, modelId) => {
-		const choice = state.reasoningEffort.text;
-		if (choice === "") return;
-		if (!((groups.find((candidate) => candidate.id === providerId)?.models ?? []).find((candidate) => candidate.id === modelId)?.reasoning?.efforts ?? []).some((effort) => effort.id === choice)) form.edit("reasoningEffort", "");
+	const settleRoute = (providerAfter, modelAfter) => {
+		if (providerAfter === "" || catalogUnavailable) return;
+		const models = groups.find((candidate) => candidate.id === providerAfter)?.models ?? [];
+		if (modelAfter !== "" && !models.some((candidate) => candidate.id === modelAfter)) {
+			form.edit("model", "");
+			if (form.getSnapshot().reasoningEffort.text !== "") form.edit("reasoningEffort", "");
+			return;
+		}
+		if (modelAfter === "") return;
+		const offered = models.find((candidate) => candidate.id === modelAfter)?.reasoning?.efforts ?? [];
+		const effort = form.getSnapshot().reasoningEffort.text;
+		if (effort !== "" && !offered.some((candidate) => candidate.id === effort)) form.edit("reasoningEffort", "");
 	};
 	const chooseProvider = (next) => {
 		form.edit("provider", next);
-		if (next === "" || catalogUnavailable) return;
-		if (!(groups.find((candidate) => candidate.id === next)?.models.some((candidate) => candidate.id === model) ?? false) && model !== "") {
-			form.edit("model", "");
-			if (state.reasoningEffort.text !== "") form.edit("reasoningEffort", "");
-		}
+		settleRoute(next, form.getSnapshot().model.text);
+	};
+	const resetProvider = () => {
+		form.resetField("provider");
+		const after = form.getSnapshot();
+		settleRoute(after.provider.text, after.model.text);
+	};
+	const chooseModel = (next) => {
+		form.edit("model", next);
+		settleRoute(form.getSnapshot().provider.text, next);
+	};
+	const resetModel = () => {
+		form.resetField("model");
+		const after = form.getSnapshot();
+		settleRoute(after.provider.text, after.model.text);
 	};
 	const providerField = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ControlField, {
 		id: "plugin-config-auto-review-provider",
@@ -623,9 +668,7 @@ function Panel({ t, form, loadCatalog }) {
 		state: state.provider,
 		disabled,
 		t,
-		onReset: () => {
-			form.resetField("provider");
-		},
+		onReset: resetProvider,
 		children: (describedBy) => catalogUnavailable ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
 			id: "plugin-config-auto-review-provider",
 			className: "ar-input",
@@ -669,9 +712,7 @@ function Panel({ t, form, loadCatalog }) {
 		state: state.model,
 		disabled,
 		t,
-		onReset: () => {
-			form.resetField("model");
-		},
+		onReset: resetModel,
 		children: (describedBy) => catalogUnavailable ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
 			id: "plugin-config-auto-review-model",
 			className: "ar-input",
@@ -681,9 +722,7 @@ function Panel({ t, form, loadCatalog }) {
 			disabled: disabled || provider === "",
 			"aria-describedby": describedBy,
 			onChange: (event) => {
-				const next = event.target.value;
-				form.edit("model", next);
-				if (next !== "") clearUnservedEffort(provider, next);
+				chooseModel(event.target.value);
 			}
 		}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("select", {
 			id: "plugin-config-auto-review-model",
@@ -692,9 +731,7 @@ function Panel({ t, form, loadCatalog }) {
 			disabled: disabled || provider === "",
 			"aria-describedby": describedBy,
 			onChange: (event) => {
-				const next = event.target.value;
-				form.edit("model", next);
-				if (next !== "") clearUnservedEffort(provider, next);
+				chooseModel(event.target.value);
 			},
 			children: [
 				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
@@ -728,9 +765,14 @@ function Panel({ t, form, loadCatalog }) {
 					label: t("enabled"),
 					hint: t("enabledHint"),
 					checked: state.enabled.text !== "false",
+					state: state.enabled,
 					disabled,
+					t,
 					onChange: (next) => {
 						form.edit("enabled", next ? "true" : "false");
+					},
+					onReset: () => {
+						form.resetField("enabled");
 					}
 				})
 			}),
@@ -800,18 +842,28 @@ function Panel({ t, form, loadCatalog }) {
 						label: t("repair"),
 						hint: t("repairHint"),
 						checked: state.repair.text !== "false",
+						state: state.repair,
 						disabled,
+						t,
 						onChange: (next) => {
 							form.edit("repair", next ? "true" : "false");
+						},
+						onReset: () => {
+							form.resetField("repair");
 						}
 					}),
 					/* @__PURE__ */ (0, react_jsx_runtime.jsx)(SwitchRow, {
 						label: t("hint"),
 						hint: t("hintHint"),
 						checked: state.hint.text !== "false",
+						state: state.hint,
 						disabled,
+						t,
 						onChange: (next) => {
 							form.edit("hint", next ? "true" : "false");
+						},
+						onReset: () => {
+							form.resetField("hint");
 						}
 					}),
 					/* @__PURE__ */ (0, react_jsx_runtime.jsx)(ControlField, {
@@ -895,9 +947,14 @@ function Panel({ t, form, loadCatalog }) {
 					label: t("askReason"),
 					hint: t("askReasonHint"),
 					checked: state.askReason.text !== "false",
+					state: state.askReason,
 					disabled,
+					t,
 					onChange: (next) => {
 						form.edit("askReason", next ? "true" : "false");
+					},
+					onReset: () => {
+						form.resetField("askReason");
 					}
 				})]
 			})

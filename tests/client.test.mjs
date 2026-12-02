@@ -398,7 +398,7 @@ test('clears the model when the chosen provider does not serve it', async () => 
   await click(buttonByText(tree, 't:save'));
   assert.deepEqual(opsOf(form.mutates[0].ops), [
     { op: 'set', path: ['provider'], value: 'prov-b' },
-    { op: 'unset', path: ['model'] },
+    { op: 'set', path: ['model'], value: '' },
   ]);
 });
 
@@ -588,7 +588,7 @@ test('clears the effort when the chosen model does not offer it', async () => {
   await click(buttonByText(tree, 't:save'));
   assert.deepEqual(opsOf(form.mutates[0].ops), [
     { op: 'set', path: ['model'], value: 'model-b' },
-    { op: 'unset', path: ['reasoningEffort'] },
+    { op: 'set', path: ['reasoningEffort'], value: '' },
   ]);
 });
 
@@ -601,4 +601,118 @@ test('shows a stored retry count outside the offered range', async () => {
   const stray = retry.findAll((node) => node.type === 'option').at(-1);
   assert.equal(stray.props.value, '5');
   assert.equal(stray.props.disabled, true, 'the picker cannot offer it as a choice');
+});
+
+test('marks and resets an inherited switch override', async () => {
+  const form = configForm({
+    value: { repair: false },
+    base: { repair: true },
+    user: { repair: false },
+  });
+  const plugin = loadPlugin();
+  const tree = await mount(plugin, harness({ form }));
+
+  assert.match(textOf(tree.toJSON()), /t:overridden/, 'a user-layer switch shows the override tag');
+  const resets = findAll(tree, (node) => node.type === 'button' && textOf(node) === 't:reset');
+  assert.equal(resets.length, 1, 'only the overridden switch offers a reset');
+
+  await click(resets[0]);
+  assert.equal(switchByLabel(tree, 't:repair').props['aria-checked'], true, 'the reset previews the inherited value');
+
+  await click(buttonByText(tree, 't:save'));
+  assert.deepEqual(opsOf(form.mutates[0].ops), [{ op: 'unset', path: ['repair'] }]);
+});
+
+test('lets a corrected draft land after a refused save', async () => {
+  let refuse = true;
+  const form = configForm({
+    value: { repair: true },
+    confirm: () => {
+      if (!refuse) return true;
+      refuse = false;
+      return false;
+    },
+  });
+  const plugin = loadPlugin();
+  const tree = await mount(plugin, harness({ form }));
+
+  await click(switchByLabel(tree, 't:repair'));
+  await click(buttonByText(tree, 't:save'));
+  assert.match(textOf(tree.toJSON()), /t:saveFailed/);
+  assert.equal(opsOf(form.mutates)[0].at, 4, 'the first attempt fences at the revision the drafts started from');
+
+  await click(buttonByText(tree, 't:save'));
+  assert.equal(opsOf(form.mutates)[1].at, undefined, 'the retry fences at the latest revision');
+  assert.equal(textOf(tree.toJSON()).includes('t:saveFailed'), false);
+  assert.equal(buttonByText(tree, 't:save').props.disabled, true, 'the drafts cleared once the write landed');
+});
+
+test('clears the effort when a provider change keeps the model but not the effort', async () => {
+  const form = configForm({
+    value: { provider: 'prov-a', model: 'model-x', reasoningEffort: 'high' },
+    user: { provider: 'prov-a', model: 'model-x', reasoningEffort: 'high' },
+  });
+  const plugin = loadPlugin();
+  const tree = await mount(plugin, harness({
+    form,
+    remote: {
+      modelCatalog: async () => ({
+        ok: true,
+        value: {
+          groups: [
+            { id: 'prov-a', name: 'A', models: [{ id: 'model-x', name: 'MX', reasoning: { efforts: [{ id: 'high', name: 'High' }] } }] },
+            { id: 'prov-b', name: 'B', models: [{ id: 'model-x', name: 'MX', reasoning: { efforts: [{ id: 'low', name: 'Low' }] } }] },
+          ],
+        },
+      }),
+    },
+  }));
+
+  await change(selectById(tree, 'plugin-config-auto-review-provider'), 'prov-b');
+
+  assert.equal(selectById(tree, 'plugin-config-auto-review-model').props.value, 'model-x', 'the shared model id stays');
+  assert.equal(selectById(tree, 'plugin-config-auto-review-effort').props.value, '', 'the effort the new route lacks is dropped');
+
+  await click(buttonByText(tree, 't:save'));
+  assert.deepEqual(opsOf(form.mutates[0].ops), [
+    { op: 'set', path: ['provider'], value: 'prov-b' },
+    { op: 'set', path: ['reasoningEffort'], value: '' },
+  ]);
+});
+
+test('runs the route check when the provider is reset', async () => {
+  const form = configForm({
+    value: { provider: 'prov-a', model: 'model-a' },
+    base: { provider: 'prov-b' },
+    user: { provider: 'prov-a', model: 'model-a' },
+  });
+  const plugin = loadPlugin();
+  const tree = await mount(plugin, harness({
+    form,
+    remote: {
+      modelCatalog: async () => ({
+        ok: true,
+        value: {
+          groups: [
+            { id: 'prov-a', name: 'A', models: [{ id: 'model-a', name: 'MA' }] },
+            { id: 'prov-b', name: 'B', models: [{ id: 'model-b', name: 'MB' }] },
+          ],
+        },
+      }),
+    },
+  }));
+
+  const providerRow = findAll(tree, (node) => node.type === 'div' && node.props.className === 'ar-field'
+    && node.findAll((child) => child.type === 'label' && textOf(child) === 't:provider').length > 0)[0];
+  assert.ok(providerRow, 'the provider row renders');
+  await click(providerRow.findAll((node) => node.type === 'button' && textOf(node) === 't:reset')[0]);
+
+  assert.equal(selectById(tree, 'plugin-config-auto-review-provider').props.value, 'prov-b', 'the reset previews the inherited provider');
+  assert.equal(selectById(tree, 'plugin-config-auto-review-model').props.value, '', 'a model the inherited provider cannot serve is dropped');
+
+  await click(buttonByText(tree, 't:save'));
+  assert.deepEqual(opsOf(form.mutates[0].ops), [
+    { op: 'unset', path: ['provider'] },
+    { op: 'set', path: ['model'], value: '' },
+  ]);
 });
