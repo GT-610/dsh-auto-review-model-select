@@ -35,33 +35,6 @@ export function SettingsForm({ labels, state, onSave, onDiscard, children }) {
   );
 }
 
-/** A staged text control: label, override reset, input, and hint. */
-export function SettingsValueField(props) {
-  return React.createElement(
-    'div',
-    { 'data-settings-value-field': props.id },
-    React.createElement(
-      'div',
-      null,
-      React.createElement('label', { htmlFor: props.id }, props.label),
-      props.overridden
-        ? React.createElement('button', { type: 'button', disabled: props.disabled, onClick: props.onReset }, props.resetLabel)
-        : null,
-    ),
-    React.createElement('input', {
-      id: props.id,
-      type: 'text',
-      value: props.text,
-      placeholder: props.placeholder,
-      disabled: props.disabled,
-      onChange: (event) => { props.onEdit(event.target.value); },
-    }),
-    props.invalid || props.hint !== undefined
-      ? React.createElement('p', null, props.invalid ? props.invalidLabel : props.hint)
-      : null,
-  );
-}
-
 /** A two-state toggle. */
 export function Switch({ checked, onChange, label, disabled }) {
   return React.createElement('button', {

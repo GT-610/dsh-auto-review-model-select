@@ -100,11 +100,10 @@ function configForm(options = {}) {
 
 /** Build the Client context and record what the plugin does with it. */
 function harness(options = {}) {
-  const { remote, noForm = false, formThrows = false, form } = options;
+  const { remote, noForm = false, form } = options;
   const records = [];
   const registered = [];
   const cleanups = [];
-  const forms = [];
   let localeDicts;
   let localeDisposed = false;
   const { scope, mutates } = form ?? configForm(options);
@@ -114,9 +113,7 @@ function harness(options = {}) {
       if (name === 'configForms' && !noForm) {
         return {
           get: (id) => {
-            forms.push(id);
             records.push(['form', id]);
-            if (formThrows) throw new Error('entry refused');
             return scope;
           },
         };
@@ -160,7 +157,6 @@ function harness(options = {}) {
     mutates,
     records,
     registered,
-    forms,
     dicts: () => localeDicts,
     localeDisposed: () => localeDisposed,
     dispose() {
@@ -297,14 +293,6 @@ test('owns the locale dictionary registration and releases the form subscription
     mounted.dispose();
     assert.equal(mounted.scope.unsubscribed, true, 'the form subscription goes with the plugin');
   });
-});
-
-test('answers the summary view with the bundle one-liner', async () => {
-  const plugin = loadPlugin();
-  const tree = await mount(plugin, harness(), { view: 'summary' });
-
-  assert.equal(textOf(tree.toJSON()), 't:summary');
-  assert.equal(selectById(tree, 'plugin-config-auto-review-provider'), undefined, 'the summary draws no controls');
 });
 
 test('renders the current values in native controls', async () => {
@@ -520,6 +508,4 @@ test('renders the unavailable state for a page with no served form', async () =>
   const noForm = await mount(plugin, harness({ noForm: true }));
   assert.match(textOf(noForm.toJSON()), /t:unavailable/);
 
-  const refused = await mount(plugin, harness({ formThrows: true }));
-  assert.match(textOf(refused.toJSON()), /t:unavailable/, 'a settings service that refuses the entry must not crash the card');
 });

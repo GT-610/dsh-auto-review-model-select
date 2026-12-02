@@ -17,7 +17,7 @@
 import type { SettingsFormShell, SettingsFieldWrite } from '@deepseek-ai/dsh-client-ui-primitives';
 
 /** One path edit, as the shared configuration form's `mutate` accepts it. */
-export type PathOp = { op: 'set'; path: readonly string[]; value: unknown } | { op: 'unset'; path: readonly string[] };
+type PathOp = { op: 'set'; path: readonly string[]; value: unknown } | { op: 'unset'; path: readonly string[] };
 
 /**
  * The configuration form the Host page shares for this bundle.
@@ -25,7 +25,7 @@ export type PathOp = { op: 'set'; path: readonly string[]; value: unknown } | { 
  * Only the reads and the one atomic write are named: the card never calls
  * `set`/`unset`, because a save must land as a single mutation.
  */
-export interface ConfigScope {
+interface ConfigScope {
   getSnapshot(): {
     status?: 'loading' | 'ready' | 'unavailable' | undefined;
     value?: unknown;
@@ -39,7 +39,7 @@ export interface ConfigScope {
 }
 
 /** A config field the card edits. */
-export type FieldName =
+type FieldName =
   | 'enabled'
   | 'provider'
   | 'model'
@@ -61,7 +61,7 @@ export interface FieldState {
 }
 
 /** What the card renders for one settings namespace. */
-export interface ReviewSettingsSnapshot extends SettingsFormShell {
+interface ReviewSettingsSnapshot extends SettingsFormShell {
   readonly enabled: FieldState;
   readonly provider: FieldState;
   readonly model: FieldState;

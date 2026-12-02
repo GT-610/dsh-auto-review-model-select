@@ -31,8 +31,6 @@ _Nothing yet._
 
 - Fields the user layer carries show the native "customized" tag and a reset,
   which stages a clear back to the composition layer.
-- The summary view answers with one line, matching what the Plugins page asks a
-  configuration entry for in its list.
 
 ## [0.2.1] - 2026-12-01
 

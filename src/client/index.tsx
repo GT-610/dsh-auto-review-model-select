@@ -7,7 +7,6 @@
  * unavailable state, and the controls below are the shipped components
  * (`SettingsForm`, `Switch`, `Tag`, `Button`) plus the row's own select and text
  * input, styled to the shipped field geometry. The only copy the page relies on
- * besides the controls is the summary line asked for by the `summary` view.
  *
  * Edits are staged and written by the form's one save, matching every shipped
  * card; the model list comes from the Host catalog over the `remote.session`
@@ -40,7 +39,6 @@ const en: Record<string, string> = {
   sectionModel: 'Reviewer model',
   sectionRepair: 'Decision tolerance',
   sectionReason: 'Rejection reason',
-  summary: 'The reviewer model, the tolerance for malformed decisions, and the question asked after a rejection.',
   enabled: 'Enable this plugin',
   enabledHint: 'Turn it off to leave Auto review exactly as DSH ships it.',
   provider: 'Provider',
@@ -77,8 +75,6 @@ const en: Record<string, string> = {
   unavailable: 'This profile has no editable configuration for this entry.',
   overridden: 'Customized',
   reset: 'Reset',
-  invalidRetry: 'Choose between no retry and two.',
-  invalidFallback: 'Choose one of the two outcomes.',
   noCatalog: 'The model catalog is unavailable here, so these are free-text fields.',
   reloadCatalog: 'Reload the model catalog',
 };
@@ -87,7 +83,6 @@ const zh: Record<string, string> = {
   sectionModel: '审查模型',
   sectionRepair: '输出容错',
   sectionReason: '拒绝理由',
-  summary: '审查模型、对不合规裁决的容错，以及拒绝之后补问的理由。',
   enabled: '启用本插件',
   enabledHint: '关闭后自动审查完全按 DSH 原始行为运行。',
   provider: '提供方',
@@ -123,8 +118,6 @@ const zh: Record<string, string> = {
   unavailable: '当前 profile 没有这份插件的可编辑配置。',
   overridden: '已自定义',
   reset: '恢复默认',
-  invalidRetry: '请在“不重试”到“2 次”之间选择。',
-  invalidFallback: '请在两种结果之间选择。',
   noCatalog: '这里拿不到模型目录，下面按文本填写。',
   reloadCatalog: '重新读取模型目录',
 };
@@ -166,7 +159,7 @@ interface RemoteSession {
 }
 
 /** The Client context surface this plugin uses. */
-export interface ClientContext {
+interface ClientContext {
   get(name: string): unknown;
   effect(execute: () => void | (() => void), label?: string): void;
   slots: {
@@ -185,8 +178,6 @@ type Translate = (key: string) => string;
 /** Props the slot hands the card, plus what it closes over. */
 interface PanelProps {
   t: Translate;
-  /** Which view the Plugins page asks for. */
-  view?: 'summary' | 'page' | undefined;
   form: ReviewSettingsForm;
   /** Read the Host model catalog; undefined when this page has no session gateway. */
   loadCatalog: () => Promise<CatalogResult | undefined>;
@@ -227,13 +218,12 @@ function ControlField(props: {
   label: string;
   hint?: string;
   state: FieldState;
-  invalidLabel: string;
   disabled: boolean;
   t: Translate;
   onReset: () => void;
   children: (describedBy: string | undefined) => ReactNode;
 }): ReactElement {
-  const describedBy = props.hint === undefined && !props.state.invalid ? undefined : `${props.id}-message`;
+  const describedBy = props.hint === undefined ? undefined : `${props.id}-message`;
   return (
     <div className="ar-field">
       <label className="ar-label" htmlFor={props.id}>{props.label}</label>
@@ -253,9 +243,7 @@ function ControlField(props: {
       {describedBy === undefined
         ? null
         : (
-          <p className="ar-hint" id={describedBy}>
-            {props.state.invalid ? props.invalidLabel : props.hint}
-          </p>
+          <p className="ar-hint" id={describedBy}>{props.hint}</p>
         )}
     </div>
   );
@@ -291,10 +279,10 @@ function SwitchRow(props: {
 
 /**
  * Render the settings page.
- * @param props - the translator, the view, the staged form, and the catalog read.
- * @returns the page's form, or its summary line.
+ * @param props - the translator, the staged form, and the catalog read.
+ * @returns the page's form.
  */
-function Panel({ t, view, form, loadCatalog }: PanelProps): ReactElement {
+function Panel({ t, form, loadCatalog }: PanelProps): ReactElement {
   const state = useSyncExternalStore(form.subscribe, form.getSnapshot);
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [catalogError, setCatalogError] = useState<string | null>(null);
@@ -327,8 +315,6 @@ function Panel({ t, view, form, loadCatalog }: PanelProps): ReactElement {
     };
   }, [attempt, loadCatalog, t]);
 
-  if (view === 'summary') return <>{t('summary')}</>;
-
   const disabled = !state.writable || state.saving;
   const groups = catalog?.groups ?? [];
   const provider = state.provider.text;
@@ -337,8 +323,6 @@ function Panel({ t, view, form, loadCatalog }: PanelProps): ReactElement {
   const selectedModel = group?.models.find((candidate) => candidate.id === model);
   const efforts = selectedModel?.reasoning?.efforts ?? [];
   const catalogUnavailable = catalog === null;
-  const currentProvider = provider === '' ? '' : provider;
-  const currentModel = currentProvider === '' ? '' : model;
   const chooseProvider = (next: string): void => {
     form.edit('provider', next);
     if (next === '' || catalogUnavailable) return;
@@ -349,7 +333,7 @@ function Panel({ t, view, form, loadCatalog }: PanelProps): ReactElement {
   const providerField = (
     <ControlField
       id="plugin-config-auto-review-provider" label={t('provider')} hint={t('providerHint')} state={state.provider}
-      invalidLabel={t('providerHint')} disabled={disabled} t={t} onReset={() => { form.resetField('provider'); }}
+      disabled={disabled} t={t} onReset={() => { form.resetField('provider'); }}
     >
       {describedBy => (catalogUnavailable
         ? (
@@ -362,7 +346,7 @@ function Panel({ t, view, form, loadCatalog }: PanelProps): ReactElement {
         )
         : (
           <select
-            id="plugin-config-auto-review-provider" className="ar-select" value={currentProvider} disabled={disabled}
+            id="plugin-config-auto-review-provider" className="ar-select" value={provider} disabled={disabled}
             aria-describedby={describedBy}
             onChange={(event) => { chooseProvider(event.target.value); }}
           >
@@ -379,21 +363,21 @@ function Panel({ t, view, form, loadCatalog }: PanelProps): ReactElement {
   const modelField = (
     <ControlField
       id="plugin-config-auto-review-model" label={t('model')} hint={t('modelHint')} state={state.model}
-      invalidLabel={t('modelHint')} disabled={disabled} t={t} onReset={() => { form.resetField('model'); }}
+      disabled={disabled} t={t} onReset={() => { form.resetField('model'); }}
     >
       {describedBy => (catalogUnavailable
         ? (
           <input
             id="plugin-config-auto-review-model" className="ar-input" type="text"
             value={state.model.text} placeholder={t('modelPlaceholder')}
-            disabled={disabled || currentProvider === ''} aria-describedby={describedBy}
+            disabled={disabled || provider === ''} aria-describedby={describedBy}
             onChange={(event) => { form.edit('model', event.target.value); }}
           />
         )
         : (
           <select
-            id="plugin-config-auto-review-model" className="ar-select" value={currentModel}
-            disabled={disabled || currentProvider === ''} aria-describedby={describedBy}
+            id="plugin-config-auto-review-model" className="ar-select" value={model}
+            disabled={disabled || provider === ''} aria-describedby={describedBy}
             onChange={(event) => { form.edit('model', event.target.value); }}
           >
             <option value="">{t('followMain')}</option>
@@ -430,7 +414,7 @@ function Panel({ t, view, form, loadCatalog }: PanelProps): ReactElement {
           {efforts.length === 0 ? null : (
             <ControlField
               id="plugin-config-auto-review-effort" label={t('effort')} hint={t('effortHint')} state={state.reasoningEffort}
-              invalidLabel={t('effortHint')} disabled={disabled} t={t} onReset={() => { form.resetField('reasoningEffort'); }}
+              disabled={disabled} t={t} onReset={() => { form.resetField('reasoningEffort'); }}
             >
               {describedBy => (
                 <select
@@ -460,7 +444,7 @@ function Panel({ t, view, form, loadCatalog }: PanelProps): ReactElement {
           />
           <ControlField
             id="plugin-config-auto-review-retry" label={t('retry')} hint={t('retryHint')} state={state.retry}
-            invalidLabel={t('invalidRetry')} disabled={disabled} t={t} onReset={() => { form.resetField('retry'); }}
+            disabled={disabled} t={t} onReset={() => { form.resetField('retry'); }}
           >
             {describedBy => (
               <select
@@ -476,7 +460,7 @@ function Panel({ t, view, form, loadCatalog }: PanelProps): ReactElement {
           </ControlField>
           <ControlField
             id="plugin-config-auto-review-fallback" label={t('fallback')} hint={t('fallbackHint')} state={state.fallback}
-            invalidLabel={t('invalidFallback')} disabled={disabled} t={t} onReset={() => { form.resetField('fallback'); }}
+            disabled={disabled} t={t} onReset={() => { form.resetField('fallback'); }}
           >
             {describedBy => (
               <select
@@ -556,28 +540,20 @@ export function apply(ctx: ClientContext): void {
     if (cached !== undefined) return cached;
     const service = ctx.get('configForms') as { get?: (id: string) => unknown } | undefined;
     if (typeof service?.get !== 'function') return undefined;
-    let scope: unknown;
-    try {
-      scope = service.get(NS);
-    } catch {
-      // A settings service that refuses this entry leaves the page's own line,
-      // not a render crash.
-      return undefined;
-    }
-    const entry = scope as { getSnapshot?: unknown; subscribe?: unknown; mutate?: unknown } | undefined;
-    if (entry === undefined || typeof entry.mutate !== 'function' || typeof entry.subscribe !== 'function') return undefined;
-    cached = new ReviewSettingsForm(entry as ConstructorParameters<typeof ReviewSettingsForm>[0]);
+    // `ConfigForms.get` creates a controller for any entry id, so it neither
+    // throws nor returns undefined; only the service's absence is checked.
+    cached = new ReviewSettingsForm(service.get(NS) as ConstructorParameters<typeof ReviewSettingsForm>[0]);
     return cached;
   };
 
   /** Read the model catalog through the page's session gateway. */
   const loadCatalog = async (): Promise<CatalogResult | undefined> => remoteSession(ctx)?.modelCatalog();
 
-  const Card = (props: { t?: Translate; view?: 'summary' | 'page' }): ReactElement => {
+  const Card = (props: { t?: Translate }): ReactElement => {
     const t = props.t ?? fallback;
     const form = settings();
     if (form === undefined) return <Unavailable t={t} />;
-    return <Panel t={t} view={props.view} form={form} loadCatalog={loadCatalog} />;
+    return <Panel t={t} form={form} loadCatalog={loadCatalog} />;
   };
 
   ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register(

@@ -377,7 +377,6 @@ const STYLES = `
 * unavailable state, and the controls below are the shipped components
 * (`SettingsForm`, `Switch`, `Tag`, `Button`) plus the row's own select and text
 * input, styled to the shipped field geometry. The only copy the page relies on
-* besides the controls is the summary line asked for by the `summary` view.
 *
 * Edits are staged and written by the form's one save, matching every shipped
 * card; the model list comes from the Host catalog over the `remote.session`
@@ -395,7 +394,6 @@ const DICTS = {
 		sectionModel: "Reviewer model",
 		sectionRepair: "Decision tolerance",
 		sectionReason: "Rejection reason",
-		summary: "The reviewer model, the tolerance for malformed decisions, and the question asked after a rejection.",
 		enabled: "Enable this plugin",
 		enabledHint: "Turn it off to leave Auto review exactly as DSH ships it.",
 		provider: "Provider",
@@ -430,8 +428,6 @@ const DICTS = {
 		unavailable: "This profile has no editable configuration for this entry.",
 		overridden: "Customized",
 		reset: "Reset",
-		invalidRetry: "Choose between no retry and two.",
-		invalidFallback: "Choose one of the two outcomes.",
 		noCatalog: "The model catalog is unavailable here, so these are free-text fields.",
 		reloadCatalog: "Reload the model catalog"
 	},
@@ -439,7 +435,6 @@ const DICTS = {
 		sectionModel: "审查模型",
 		sectionRepair: "输出容错",
 		sectionReason: "拒绝理由",
-		summary: "审查模型、对不合规裁决的容错，以及拒绝之后补问的理由。",
 		enabled: "启用本插件",
 		enabledHint: "关闭后自动审查完全按 DSH 原始行为运行。",
 		provider: "提供方",
@@ -474,8 +469,6 @@ const DICTS = {
 		unavailable: "当前 profile 没有这份插件的可编辑配置。",
 		overridden: "已自定义",
 		reset: "恢复默认",
-		invalidRetry: "请在“不重试”到“2 次”之间选择。",
-		invalidFallback: "请在两种结果之间选择。",
 		noCatalog: "这里拿不到模型目录，下面按文本填写。",
 		reloadCatalog: "重新读取模型目录"
 	}
@@ -506,7 +499,7 @@ function Scoped(props) {
 * @returns the row.
 */
 function ControlField(props) {
-	const describedBy = props.hint === void 0 && !props.state.invalid ? void 0 : `${props.id}-message`;
+	const describedBy = props.hint === void 0 ? void 0 : `${props.id}-message`;
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 		className: "ar-field",
 		children: [
@@ -534,7 +527,7 @@ function ControlField(props) {
 			describedBy === void 0 ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 				className: "ar-hint",
 				id: describedBy,
-				children: props.state.invalid ? props.invalidLabel : props.hint
+				children: props.hint
 			})
 		]
 	});
@@ -566,10 +559,10 @@ function SwitchRow(props) {
 }
 /**
 * Render the settings page.
-* @param props - the translator, the view, the staged form, and the catalog read.
-* @returns the page's form, or its summary line.
+* @param props - the translator, the staged form, and the catalog read.
+* @returns the page's form.
 */
-function Panel({ t, view, form, loadCatalog }) {
+function Panel({ t, form, loadCatalog }) {
 	const state = (0, react.useSyncExternalStore)(form.subscribe, form.getSnapshot);
 	const [catalog, setCatalog] = (0, react.useState)(null);
 	const [catalogError, setCatalogError] = (0, react.useState)(null);
@@ -604,7 +597,6 @@ function Panel({ t, view, form, loadCatalog }) {
 		loadCatalog,
 		t
 	]);
-	if (view === "summary") return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react_jsx_runtime.Fragment, { children: t("summary") });
 	const disabled = !state.writable || state.saving;
 	const groups = catalog?.groups ?? [];
 	const provider = state.provider.text;
@@ -613,8 +605,6 @@ function Panel({ t, view, form, loadCatalog }) {
 	const selectedModel = group?.models.find((candidate) => candidate.id === model);
 	const efforts = selectedModel?.reasoning?.efforts ?? [];
 	const catalogUnavailable = catalog === null;
-	const currentProvider = provider === "" ? "" : provider;
-	const currentModel = currentProvider === "" ? "" : model;
 	const chooseProvider = (next) => {
 		form.edit("provider", next);
 		if (next === "" || catalogUnavailable) return;
@@ -625,7 +615,6 @@ function Panel({ t, view, form, loadCatalog }) {
 		label: t("provider"),
 		hint: t("providerHint"),
 		state: state.provider,
-		invalidLabel: t("providerHint"),
 		disabled,
 		t,
 		onReset: () => {
@@ -645,7 +634,7 @@ function Panel({ t, view, form, loadCatalog }) {
 		}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("select", {
 			id: "plugin-config-auto-review-provider",
 			className: "ar-select",
-			value: currentProvider,
+			value: provider,
 			disabled,
 			"aria-describedby": describedBy,
 			onChange: (event) => {
@@ -672,7 +661,6 @@ function Panel({ t, view, form, loadCatalog }) {
 		label: t("model"),
 		hint: t("modelHint"),
 		state: state.model,
-		invalidLabel: t("modelHint"),
 		disabled,
 		t,
 		onReset: () => {
@@ -684,7 +672,7 @@ function Panel({ t, view, form, loadCatalog }) {
 			type: "text",
 			value: state.model.text,
 			placeholder: t("modelPlaceholder"),
-			disabled: disabled || currentProvider === "",
+			disabled: disabled || provider === "",
 			"aria-describedby": describedBy,
 			onChange: (event) => {
 				form.edit("model", event.target.value);
@@ -692,8 +680,8 @@ function Panel({ t, view, form, loadCatalog }) {
 		}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("select", {
 			id: "plugin-config-auto-review-model",
 			className: "ar-select",
-			value: currentModel,
-			disabled: disabled || currentProvider === "",
+			value: model,
+			disabled: disabled || provider === "",
 			"aria-describedby": describedBy,
 			onChange: (event) => {
 				form.edit("model", event.target.value);
@@ -764,7 +752,6 @@ function Panel({ t, view, form, loadCatalog }) {
 						label: t("effort"),
 						hint: t("effortHint"),
 						state: state.reasoningEffort,
-						invalidLabel: t("effortHint"),
 						disabled,
 						t,
 						onReset: () => {
@@ -822,7 +809,6 @@ function Panel({ t, view, form, loadCatalog }) {
 						label: t("retry"),
 						hint: t("retryHint"),
 						state: state.retry,
-						invalidLabel: t("invalidRetry"),
 						disabled,
 						t,
 						onReset: () => {
@@ -858,7 +844,6 @@ function Panel({ t, view, form, loadCatalog }) {
 						label: t("fallback"),
 						hint: t("fallbackHint"),
 						state: state.fallback,
-						invalidLabel: t("invalidFallback"),
 						disabled,
 						t,
 						onReset: () => {
@@ -956,15 +941,7 @@ function apply(ctx) {
 		if (cached !== void 0) return cached;
 		const service = ctx.get("configForms");
 		if (typeof service?.get !== "function") return void 0;
-		let scope;
-		try {
-			scope = service.get(NS);
-		} catch {
-			return;
-		}
-		const entry = scope;
-		if (entry === void 0 || typeof entry.mutate !== "function" || typeof entry.subscribe !== "function") return void 0;
-		cached = new ReviewSettingsForm(entry);
+		cached = new ReviewSettingsForm(service.get(NS));
 		return cached;
 	};
 	/** Read the model catalog through the page's session gateway. */
@@ -975,7 +952,6 @@ function apply(ctx) {
 		if (form === void 0) return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Unavailable, { t });
 		return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Panel, {
 			t,
-			view: props.view,
 			form,
 			loadCatalog
 		});
