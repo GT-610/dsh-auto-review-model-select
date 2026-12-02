@@ -27,6 +27,14 @@ _Nothing yet._
   page, instead of one write per keystroke. Leaving the page drops the drafts.
   A refused or failed save keeps them and says so beside the control.
 
+### Fixed
+
+- Choosing another model — or another provider that drops the current model —
+  now clears a staged reasoning effort the new model does not offer, so the
+  reviewer never receives a level its route did not declare.
+- A `retry` value written outside 0–2 in `cordis.patch.yml` now shows in the
+  picker as a disabled entry instead of leaving the control blank.
+
 ### Added
 
 - Fields the user layer carries show the native "customized" tag and a reset,

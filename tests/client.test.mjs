@@ -54,10 +54,12 @@ function loadPlugin() {
 function configForm(options = {}) {
   const {
     value = {}, base = {}, user = {}, status = 'ready', writable = true, revision = 4,
-    confirm = () => true, throws = false,
+    confirm = () => true, throws = false, hold = false,
   } = options;
   const mutates = [];
   const listeners = new Set();
+  let releaseGate;
+  const gate = hold ? new Promise((resolve) => { releaseGate = resolve; }) : undefined;
   const state = { value: { ...value }, base: { ...base }, user: { ...user }, revision };
   const scope = {
     getSnapshot: () => ({
@@ -77,6 +79,7 @@ function configForm(options = {}) {
     },
     async mutate(ops, at) {
       mutates.push({ ops, at });
+      if (gate !== undefined) await gate;
       if (throws) throw new Error('transport down');
       if (!confirm(ops)) return false;
       for (const op of ops) {
@@ -95,7 +98,7 @@ function configForm(options = {}) {
     },
     unsubscribed: false,
   };
-  return { scope, mutates };
+  return { scope, mutates, release: () => { releaseGate?.(); } };
 }
 
 /** Build the Client context and record what the plugin does with it. */
@@ -508,4 +511,94 @@ test('renders the unavailable state for a page with no served form', async () =>
   const noForm = await mount(plugin, harness({ noForm: true }));
   assert.match(textOf(noForm.toJSON()), /t:unavailable/);
 
+});
+test('drops staged edits when the page is left', async () => {
+  const plugin = loadPlugin();
+  const box = harness({ value: { repair: true } });
+  const tree = await mount(plugin, box);
+
+  await click(switchByLabel(tree, 't:repair'));
+  assert.equal(switchByLabel(tree, 't:repair').props['aria-checked'], false, 'the draft is staged');
+
+  await act(async () => {
+    tree.unmount();
+  });
+
+  const again = await renderCard(box.registered[0]);
+  assert.equal(switchByLabel(again, 't:repair').props['aria-checked'], true, 'leaving the page discards the draft');
+  assert.equal(buttonByText(again, 't:save').props.disabled, true);
+});
+
+test('shows the save in flight while the Host decides', async () => {
+  const form = configForm({ hold: true });
+  const plugin = loadPlugin();
+  const tree = await mount(plugin, harness({ form }));
+
+  await click(switchByLabel(tree, 't:enabled'));
+  await act(async () => {
+    buttonByText(tree, 't:save').props.onClick();
+    await tick();
+  });
+
+  const saving = buttonByText(tree, 't:saving');
+  assert.ok(saving, 'the control reports the save in flight');
+  assert.equal(saving.props.disabled, true);
+  assert.equal(textOf(tree.toJSON()).includes('t:save'), false, 'the idle label is gone while saving');
+
+  await act(async () => {
+    form.release();
+    await tick();
+    await tick();
+  });
+
+  assert.ok(buttonByText(tree, 't:save'), 'the idle label returns once the write lands');
+  assert.equal(buttonByText(tree, 't:save').props.disabled, true, 'a landed save leaves nothing dirty');
+});
+
+test('clears the effort when the chosen model does not offer it', async () => {
+  const form = configForm({
+    value: { provider: 'prov-a', model: 'model-a', reasoningEffort: 'high' },
+    user: { provider: 'prov-a', model: 'model-a', reasoningEffort: 'high' },
+  });
+  const plugin = loadPlugin();
+  const tree = await mount(plugin, harness({
+    form,
+    remote: {
+      modelCatalog: async () => ({
+        ok: true,
+        value: {
+          groups: [{
+            id: 'prov-a',
+            name: 'A',
+            models: [
+              { id: 'model-a', name: 'MA', reasoning: { efforts: [{ id: 'high', name: 'High' }, { id: 'low', name: 'Low' }] } },
+              { id: 'model-b', name: 'MB', reasoning: { efforts: [{ id: 'low', name: 'Low' }] } },
+            ],
+          }],
+        },
+      }),
+    },
+  }));
+
+  assert.equal(selectById(tree, 'plugin-config-auto-review-effort').props.value, 'high');
+  await change(selectById(tree, 'plugin-config-auto-review-model'), 'model-b');
+
+  assert.equal(selectById(tree, 'plugin-config-auto-review-effort').props.value, '', 'the stale effort is dropped from the draft');
+
+  await click(buttonByText(tree, 't:save'));
+  assert.deepEqual(opsOf(form.mutates[0].ops), [
+    { op: 'set', path: ['model'], value: 'model-b' },
+    { op: 'unset', path: ['reasoningEffort'] },
+  ]);
+});
+
+test('shows a stored retry count outside the offered range', async () => {
+  const plugin = loadPlugin();
+  const tree = await mount(plugin, harness({ value: { retry: 5 }, user: { retry: 5 } }));
+
+  const retry = selectById(tree, 'plugin-config-auto-review-retry');
+  assert.equal(retry.props.value, '5', 'the configured value stays visible');
+  const stray = retry.findAll((node) => node.type === 'option').at(-1);
+  assert.equal(stray.props.value, '5');
+  assert.equal(stray.props.disabled, true, 'the picker cannot offer it as a choice');
 });

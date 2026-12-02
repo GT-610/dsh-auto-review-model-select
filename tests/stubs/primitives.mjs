@@ -13,7 +13,11 @@ import React from 'react';
 
 /** The shipped form frame: the read-only notice, the controls, and the save. */
 export function SettingsForm({ labels, state, onSave, onDiscard, children }) {
-  void onDiscard;
+  // The shipped frame drops every staged edit when the card leaves the page;
+  // it holds the callback in a ref, so a new closure does not count as a leave.
+  const discard = React.useRef(onDiscard);
+  discard.current = onDiscard;
+  React.useEffect(() => () => { discard.current(); }, []);
   if (!state.available) {
     return React.createElement('p', { role: 'status' }, labels.unavailable);
   }
