@@ -11,18 +11,16 @@ let _deepseek_ai_dsh_client_ui_primitives = require("@deepseek-ai/dsh-client-ui-
 let react_jsx_runtime = require("react/jsx-runtime");
 // src/client/form.ts
 /** A two-state field; the draft text is `true` or `false`. */
-function booleanField(fallback) {
-	return {
-		format: (value) => value === false || value === true ? String(value) : String(fallback),
-		parse: (text) => text === "true" ? {
-			kind: "set",
-			value: true
-		} : text === "false" ? {
-			kind: "set",
-			value: false
-		} : void 0
-	};
-}
+const BOOLEAN_FIELD = {
+	format: (value) => value === false ? "false" : "true",
+	parse: (text) => text === "true" ? {
+		kind: "set",
+		value: true
+	} : text === "false" ? {
+		kind: "set",
+		value: false
+	} : void 0
+};
 /** A free-text field; an empty draft clears it. */
 function textField() {
 	return {
@@ -38,12 +36,12 @@ function textField() {
 }
 /** Every field, in the order the card renders them. */
 const SPECS = {
-	enabled: booleanField(true),
+	enabled: BOOLEAN_FIELD,
 	provider: textField(),
 	model: textField(),
 	reasoningEffort: textField(),
-	repair: booleanField(true),
-	hint: booleanField(true),
+	repair: BOOLEAN_FIELD,
+	hint: BOOLEAN_FIELD,
 	retry: {
 		format: (value) => typeof value === "number" && Number.isFinite(value) ? String(value) : "1",
 		parse: (text) => {
@@ -65,7 +63,7 @@ const SPECS = {
 			} : void 0;
 		}
 	},
-	askReason: booleanField(true)
+	askReason: BOOLEAN_FIELD
 };
 /** Field names in render order, which is also the staging order. */
 const FIELD_ORDER = [
@@ -241,7 +239,7 @@ var ReviewSettingsForm = class {
 		return {
 			available: snapshot.status === "ready",
 			writable: snapshot.writable === true,
-			dirty: plan === void 0 ? this.drafts.size > 0 : plan.length > 0,
+			dirty: plan === void 0 || plan.length > 0,
 			invalid: plan === void 0,
 			saving: this.saving,
 			failed: this.failed,
@@ -297,7 +295,7 @@ const STYLES = `
 /* A labelled control: label in its own column, control beside it, hint below. */
 [${SCOPE}] .ar-field { display: grid; grid-template-columns: 112px minmax(0, 1fr); align-items: center; column-gap: 16px; row-gap: 6px; padding: 10px 0; }
 [${SCOPE}] .ar-label { font-size: 13px; font-weight: 500; line-height: 1.5; color: var(--dsw-alias-label-primary); }
-[${SCOPE}] .ar-control { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; min-width: 0; }
+[${SCOPE}] .ar-control { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; min-width: 0; }
 [${SCOPE}] .ar-badges { display: inline-flex; align-items: center; gap: 8px; margin-inline-start: auto; }
 [${SCOPE}] .ar-reset { border: none; background: none; padding: 0; font: inherit; font-size: 12px; line-height: 1.5; color: var(--dsw-alias-label-secondary); cursor: pointer; }
 [${SCOPE}] .ar-reset:disabled { cursor: default; }
@@ -306,40 +304,14 @@ const STYLES = `
 }
 [${SCOPE}] .ar-hint { grid-column: 2; margin: 0; font-size: 12px; line-height: 1.5; color: var(--dsw-alias-label-tertiary); }
 
-/* Enum picker: the shipped form field's geometry and focus ring. */
-[${SCOPE}] .ar-select {
-  box-sizing: border-box;
-  width: 100%;
-  max-width: 240px;
-  height: 34px;
-  padding: 0 32px 0 12px;
-  border: 0.5px solid var(--dsw-alias-border-l4);
-  border-radius: var(--dsw-radius-md);
-  background-color: var(--dsw-alias-bg-layer-3);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%2381858C' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 12px center;
-  background-size: 12px 12px;
-  font: inherit;
-  font-size: 13px;
-  line-height: 1.5;
-  color: var(--dsw-alias-label-primary);
-  appearance: none;
-  cursor: pointer;
-}
-[${SCOPE}] .ar-select:focus-visible { outline: none; border-color: var(--dsw-alias-state-business-primary); }
-[${SCOPE}] .ar-select:disabled { color: var(--dsw-alias-label-tertiary); cursor: default; }
-@media (hover: hover) {
-  [${SCOPE}] .ar-select:hover:not(:disabled) { background-color: var(--dsw-alias-interactive-bg-hover); }
-}
-
-/* Free-text input for the same row: the shipped settings field, exactly. */
+/* Select and text input share the shipped field geometry; only the picker's
+   arrow and padding differ. */
+[${SCOPE}] .ar-select,
 [${SCOPE}] .ar-input {
   box-sizing: border-box;
   width: 100%;
   max-width: 240px;
   height: 34px;
-  padding: 0 12px;
   border: 0.5px solid var(--dsw-alias-border-l4);
   border-radius: var(--dsw-radius-md);
   background: var(--dsw-alias-bg-layer-3);
@@ -348,9 +320,24 @@ const STYLES = `
   line-height: 1.5;
   color: var(--dsw-alias-label-primary);
 }
+[${SCOPE}] .ar-select {
+  padding: 0 32px 0 12px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%2381858C' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  background-size: 12px 12px;
+  appearance: none;
+  cursor: pointer;
+}
+[${SCOPE}] .ar-input { padding: 0 12px; }
 [${SCOPE}] .ar-input::placeholder { color: var(--dsw-alias-label-dimmed); }
+[${SCOPE}] .ar-select:focus-visible,
 [${SCOPE}] .ar-input:focus-visible { outline: none; border-color: var(--dsw-alias-state-business-primary); }
+[${SCOPE}] .ar-select:disabled,
 [${SCOPE}] .ar-input:disabled { color: var(--dsw-alias-label-tertiary); cursor: default; }
+@media (hover: hover) {
+  [${SCOPE}] .ar-select:hover:not(:disabled) { background-color: var(--dsw-alias-interactive-bg-hover); }
+}
 
 /* A switch row: the copy on the left, the control on the right. */
 [${SCOPE}] .ar-row { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 10px 0; }
@@ -570,13 +557,15 @@ function Panel({ t, form, loadCatalog }) {
 	const sectionModelId = (0, react.useId)();
 	const sectionRepairId = (0, react.useId)();
 	const sectionReasonId = (0, react.useId)();
+	const translate = (0, react.useRef)(t);
+	translate.current = t;
 	(0, react.useEffect)(() => {
 		let alive = true;
 		const read = async () => {
 			const result = await loadCatalog();
 			if (!alive) return;
 			if (result === void 0) {
-				setCatalogError(t("noCatalog"));
+				setCatalogError(translate.current("noCatalog"));
 				return;
 			}
 			if (result.ok && result.value !== void 0) {
@@ -584,7 +573,7 @@ function Panel({ t, form, loadCatalog }) {
 				setCatalog(result.value);
 				return;
 			}
-			setCatalogError(result.error?.message ?? t("noCatalog"));
+			setCatalogError(result.error?.message ?? translate.current("noCatalog"));
 		};
 		read().catch((error) => {
 			if (alive) setCatalogError(error instanceof Error ? error.message : String(error));
@@ -592,11 +581,7 @@ function Panel({ t, form, loadCatalog }) {
 		return () => {
 			alive = false;
 		};
-	}, [
-		attempt,
-		loadCatalog,
-		t
-	]);
+	}, [attempt, loadCatalog]);
 	const disabled = !state.writable || state.saving;
 	const groups = catalog?.groups ?? [];
 	const provider = state.provider.text;

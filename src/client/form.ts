@@ -14,10 +14,11 @@
  * @module dsh-auto-review-model-select/client/form
  */
 
-import type { SettingsFormShell, SettingsFieldWrite } from '@deepseek-ai/dsh-client-ui-primitives';
-
-/** One path edit, as the shared configuration form's `mutate` accepts it. */
-type PathOp = { op: 'set'; path: readonly string[]; value: unknown } | { op: 'unset'; path: readonly string[] };
+import type {
+  SettingsFieldWrite,
+  SettingsFormPathOp,
+  SettingsFormShell,
+} from '@deepseek-ai/dsh-client-ui-primitives';
 
 /**
  * The configuration form the Host page shares for this bundle.
@@ -35,7 +36,7 @@ interface ConfigScope {
     writable?: boolean | undefined;
   };
   subscribe(listener: () => void): () => void;
-  mutate(ops: readonly PathOp[], expectedRevision?: number): Promise<boolean>;
+  mutate(ops: readonly SettingsFormPathOp[], expectedRevision?: number): Promise<boolean>;
 }
 
 /** A config field the card edits. */
@@ -80,13 +81,11 @@ interface FieldSpec {
 }
 
 /** A two-state field; the draft text is `true` or `false`. */
-function booleanField(fallback: boolean): FieldSpec {
-  return {
-    format: value => (value === false || value === true ? String(value) : String(fallback)),
-    parse: text => (text === 'true' ? { kind: 'set', value: true }
-      : text === 'false' ? { kind: 'set', value: false } : undefined),
-  };
-}
+const BOOLEAN_FIELD: FieldSpec = {
+  format: value => (value === false ? 'false' : 'true'),
+  parse: text => (text === 'true' ? { kind: 'set', value: true }
+    : text === 'false' ? { kind: 'set', value: false } : undefined),
+};
 
 /** A free-text field; an empty draft clears it. */
 function textField(): FieldSpec {
@@ -120,15 +119,15 @@ const FALLBACK_SPEC: FieldSpec = {
 
 /** Every field, in the order the card renders them. */
 const SPECS: Readonly<Record<FieldName, FieldSpec>> = {
-  enabled: booleanField(true),
+  enabled: BOOLEAN_FIELD,
   provider: textField(),
   model: textField(),
   reasoningEffort: textField(),
-  repair: booleanField(true),
-  hint: booleanField(true),
+  repair: BOOLEAN_FIELD,
+  hint: BOOLEAN_FIELD,
   retry: RETRY_SPEC,
   fallback: FALLBACK_SPEC,
-  askReason: booleanField(true),
+  askReason: BOOLEAN_FIELD,
 };
 
 /** Field names in render order, which is also the staging order. */
@@ -264,8 +263,8 @@ export class ReviewSettingsForm {
    * The writes a save would send, in staging order.
    * @returns the ops, or undefined when a draft is not a value its field accepts.
    */
-  private plan(): PathOp[] | undefined {
-    const ops: PathOp[] = [];
+  private plan(): SettingsFormPathOp[] | undefined {
+    const ops: SettingsFormPathOp[] = [];
     const snapshot = this.scope.getSnapshot();
     for (const field of FIELD_ORDER) {
       const draft = this.drafts.get(field);
@@ -298,7 +297,7 @@ export class ReviewSettingsForm {
     return {
       available: snapshot.status === 'ready',
       writable: snapshot.writable === true,
-      dirty: plan === undefined ? this.drafts.size > 0 : plan.length > 0,
+      dirty: plan === undefined || plan.length > 0,
       invalid: plan === undefined,
       saving: this.saving,
       failed: this.failed,

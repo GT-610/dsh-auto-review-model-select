@@ -15,7 +15,7 @@
  * @module dsh-auto-review-model-select/client
  */
 
-import { useEffect, useId, useState, useSyncExternalStore, type ReactElement, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactElement, type ReactNode } from 'react';
 
 import {
   Button,
@@ -290,6 +290,8 @@ function Panel({ t, form, loadCatalog }: PanelProps): ReactElement {
   const sectionModelId = useId();
   const sectionRepairId = useId();
   const sectionReasonId = useId();
+  const translate = useRef(t);
+  translate.current = t;
 
   useEffect(() => {
     let alive = true;
@@ -297,7 +299,7 @@ function Panel({ t, form, loadCatalog }: PanelProps): ReactElement {
       const result = await loadCatalog();
       if (!alive) return;
       if (result === undefined) {
-        setCatalogError(t('noCatalog'));
+        setCatalogError(translate.current('noCatalog'));
         return;
       }
       if (result.ok && result.value !== undefined) {
@@ -305,7 +307,7 @@ function Panel({ t, form, loadCatalog }: PanelProps): ReactElement {
         setCatalog(result.value);
         return;
       }
-      setCatalogError(result.error?.message ?? t('noCatalog'));
+      setCatalogError(result.error?.message ?? translate.current('noCatalog'));
     };
     read().catch((error: unknown) => {
       if (alive) setCatalogError(error instanceof Error ? error.message : String(error));
@@ -313,7 +315,7 @@ function Panel({ t, form, loadCatalog }: PanelProps): ReactElement {
     return () => {
       alive = false;
     };
-  }, [attempt, loadCatalog, t]);
+  }, [attempt, loadCatalog]);
 
   const disabled = !state.writable || state.saving;
   const groups = catalog?.groups ?? [];
