@@ -7,17 +7,394 @@ window.__ModuleLoader__.load({
 
 Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 let react = require("react");
+let _deepseek_ai_dsh_client_ui_primitives = require("@deepseek-ai/dsh-client-ui-primitives");
 let react_jsx_runtime = require("react/jsx-runtime");
+// src/client/form.ts
+/** A two-state field; the draft text is `true` or `false`. */
+const BOOLEAN_FIELD = {
+	format: (value) => value === false ? "false" : "true",
+	parse: (text) => text === "true" ? {
+		kind: "set",
+		value: true
+	} : text === "false" ? {
+		kind: "set",
+		value: false
+	} : void 0
+};
+/**
+* A free-text field.
+*
+* An empty draft stores the empty string rather than clearing the override:
+* empty is a real value for every field this spec covers (`provider` and
+* `model` mean "follow the main model", `reasoningEffort` means "model
+* default"), so clearing the control must survive a composition-layer default.
+* Removing the override is the reset control's job.
+*/
+function textField() {
+	return {
+		format: (value) => typeof value === "string" ? value : "",
+		parse: (text) => ({
+			kind: "set",
+			value: text.trim()
+		})
+	};
+}
+/** Every field, in the order the card renders them. */
+const SPECS = {
+	enabled: BOOLEAN_FIELD,
+	provider: textField(),
+	model: textField(),
+	reasoningEffort: textField(),
+	repair: BOOLEAN_FIELD,
+	hint: BOOLEAN_FIELD,
+	retry: {
+		format: (value) => typeof value === "number" && Number.isFinite(value) ? String(value) : "1",
+		parse: (text) => {
+			if (text === "") return { kind: "clear" };
+			const parsed = Number(text);
+			return Number.isInteger(parsed) && parsed >= 0 && parsed <= 2 ? {
+				kind: "set",
+				value: parsed
+			} : void 0;
+		}
+	},
+	fallback: {
+		format: (value) => value === "fail" ? "fail" : "deny",
+		parse: (text) => {
+			if (text === "") return { kind: "clear" };
+			return text === "deny" || text === "fail" ? {
+				kind: "set",
+				value: text
+			} : void 0;
+		}
+	},
+	askReason: BOOLEAN_FIELD
+};
+/** Field names in render order, which is also the staging order. */
+const FIELD_ORDER = [
+	"enabled",
+	"provider",
+	"model",
+	"reasoningEffort",
+	"repair",
+	"hint",
+	"retry",
+	"fallback",
+	"askReason"
+];
+/** Fields a compatibility check can clear; only a save that stages one needs it. */
+const ROUTE_FIELDS = [
+	"provider",
+	"model",
+	"reasoningEffort"
+];
+/** Read one field of the effective section, or the user layer. */
+function read(section, field) {
+	return typeof section === "object" && section !== null ? section[field] : void 0;
+}
+/** Whether the stored user layer carries this field. */
+function carries(user, field) {
+	return typeof user === "object" && user !== null && Object.hasOwn(user, field);
+}
+/**
+* Stage the card's edits and write them on save.
+*
+* The class publishes one immutable snapshot per change, so the card can read it
+* through `useSyncExternalStore` without rebuilding the projection on every
+* render.
+*/
+var ReviewSettingsForm = class {
+	scope;
+	drafts = /* @__PURE__ */ new Map();
+	listeners = /* @__PURE__ */ new Set();
+	unsubscribe;
+	revisionAtStaging;
+	saving = false;
+	failed = false;
+	current;
+	/**
+	* Check run before a save plans its writes, so the card can re-apply the
+	* route rules against the configuration the Host holds now — a field another
+	* writer changed between staging and saving must not slip into the mutation.
+	*/
+	beforeSave;
+	/**
+	* @param scope - the configuration form the Host shares for this bundle.
+	*/
+	constructor(scope) {
+		this.scope = scope;
+		this.current = this.project();
+		this.unsubscribe = scope.subscribe(() => {
+			this.publish();
+		});
+	}
+	/** @returns the current snapshot, stable until the next change. */
+	getSnapshot = () => this.current;
+	/**
+	* Observe snapshot replacements.
+	* @param listener - invoked after each change.
+	* @returns the disposer removing this listener.
+	*/
+	subscribe = (listener) => {
+		this.listeners.add(listener);
+		return () => {
+			this.listeners.delete(listener);
+		};
+	};
+	/** Release the accepted-value subscription. */
+	dispose() {
+		this.unsubscribe();
+		this.listeners.clear();
+	}
+	/**
+	* Stage draft text for one field.
+	* @param field - field to edit.
+	* @param text - the draft the control now shows.
+	*/
+	edit(field, text) {
+		this.revisionAtStaging ??= this.scope.getSnapshot().revision;
+		this.drafts.set(field, {
+			text,
+			clear: false
+		});
+		this.failed = false;
+		this.publish();
+	}
+	/**
+	* Stage a clear, so saving lets the field re-inherit the composition layer.
+	* @param field - field to reset.
+	*/
+	resetField(field) {
+		const snapshot = this.scope.getSnapshot();
+		this.revisionAtStaging ??= snapshot.revision;
+		this.drafts.set(field, {
+			text: SPECS[field].format(read(snapshot.base, field)),
+			clear: true
+		});
+		this.failed = false;
+		this.publish();
+	}
+	/** Drop every staged edit. */
+	discard() {
+		if (this.drafts.size === 0 && !this.failed) return;
+		this.drafts.clear();
+		this.revisionAtStaging = void 0;
+		this.failed = false;
+		this.publish();
+	}
+	/**
+	* Write every staged edit as one mutation, then re-read what the Host accepted.
+	*
+	* A save the Host refuses keeps its drafts: the reader can correct them
+	* instead of retyping, and the card says the write did not land. The next
+	* attempt fences at the latest revision rather than the one the drafts were
+	* staged against — a stale fence would refuse every retry, so keeping the
+	* drafts would be pointless. Only the fields the reader staged are written,
+	* so a concurrent change to another field is untouched.
+	*
+	* The route check runs again here, against the configuration the Host holds
+	* now: a concurrent write may have made a staged provider and the current
+	* model incompatible since the drafts were staged.
+	* @returns settlement once the write and the recovery read are done.
+	*/
+	async save() {
+		if (this.saving || this.scope.getSnapshot().writable !== true) return;
+		if (ROUTE_FIELDS.some((field) => this.drafts.has(field))) this.beforeSave?.();
+		const ops = this.plan();
+		if (ops === void 0 || ops.length === 0) return;
+		this.saving = true;
+		this.failed = false;
+		this.publish();
+		try {
+			const landed = await this.scope.mutate(ops, this.revisionAtStaging);
+			if (landed) {
+				this.drafts.clear();
+				this.revisionAtStaging = void 0;
+			}
+			this.failed = !landed;
+		} catch {
+			this.failed = true;
+		} finally {
+			this.saving = false;
+			if (this.failed) this.revisionAtStaging = void 0;
+			this.publish();
+		}
+	}
+	/**
+	* The writes a save would send, in staging order.
+	* @returns the ops, or undefined when a draft is not a value its field accepts.
+	*/
+	plan() {
+		const ops = [];
+		const snapshot = this.scope.getSnapshot();
+		for (const field of FIELD_ORDER) {
+			const draft = this.drafts.get(field);
+			if (draft === void 0) continue;
+			if (draft.clear) {
+				if (carries(snapshot.user, field)) ops.push({
+					op: "unset",
+					path: [field]
+				});
+				continue;
+			}
+			const effective = SPECS[field].format(read(snapshot.value, field));
+			if (draft.text === effective) continue;
+			const write = SPECS[field].parse(draft.text);
+			if (write === void 0) return void 0;
+			ops.push(write.kind === "clear" ? {
+				op: "unset",
+				path: [field]
+			} : {
+				op: "set",
+				path: [field],
+				value: write.value
+			});
+		}
+		return ops;
+	}
+	/** Rebuild the snapshot and notify the card. */
+	publish() {
+		this.current = this.project();
+		for (const listener of this.listeners) listener();
+	}
+	/** Project the scope and the drafts into what the card renders. */
+	project() {
+		const snapshot = this.scope.getSnapshot();
+		const fields = {};
+		for (const field of FIELD_ORDER) fields[field] = this.fieldState(field, snapshot);
+		const plan = this.plan();
+		return {
+			available: snapshot.status === "ready",
+			writable: snapshot.writable === true,
+			dirty: plan === void 0 || plan.length > 0,
+			invalid: plan === void 0,
+			saving: this.saving,
+			failed: this.failed,
+			...fields
+		};
+	}
+	/** Read one control's state from the snapshot and its draft. */
+	fieldState(field, snapshot) {
+		const spec = SPECS[field];
+		const draft = this.drafts.get(field);
+		if (draft === void 0) return {
+			text: spec.format(read(snapshot.value, field)),
+			overridden: carries(snapshot.user, field),
+			invalid: false
+		};
+		const write = draft.clear ? { kind: "clear" } : spec.parse(draft.text);
+		return {
+			text: draft.text,
+			overridden: write?.kind === "set",
+			invalid: write === void 0
+		};
+	}
+};
+// src/client/styles.ts
+/**
+* The card's one stylesheet.
+*
+* Everything the shipped form primitives already draw — the save, the switch,
+* the tags — comes from those components. What is left is the field row and the
+* two controls the card builds itself: the enum picker and the free-text input.
+* Their metrics and tokens are copied from the shipped form styles
+* (`settings-form/fields.module.css`, the Models section's `select.input`), so
+* the card measures and colors like a native page even though its class names
+* cannot come from a shipped CSS module.
+*
+* A row keeps the label beside its control and the explanation on its own line
+* under the control, so a page with a handful of wide controls stays compact;
+* entries of one section carry no dividers, only the section spacing. The rules
+* are scoped by the wrapper's `data-dsh-auto-review` attribute and render as a
+* React element, so unmounting the card removes them.
+*
+* @module dsh-auto-review-model-select/client/styles
+*/
+/** Attribute on the card root that scopes every rule below. */
+const SCOPE = "data-dsh-auto-review";
+/** The card's stylesheet text. */
+const STYLES = `
+/* Sections: title, then rows, told apart by spacing alone. */
+[${SCOPE}] .ar-section { display: flex; flex-direction: column; }
+[${SCOPE}] .ar-section + .ar-section { margin-top: 32px; }
+[${SCOPE}] .ar-section-title { margin: 0; font-size: 14px; font-weight: 500; line-height: 20px; color: var(--dsw-alias-label-primary); }
+
+/* A labelled control: label in its own column, control beside it, hint below. */
+[${SCOPE}] .ar-field { display: grid; grid-template-columns: 112px minmax(0, 1fr); align-items: center; column-gap: 16px; row-gap: 6px; padding: 10px 0; }
+[${SCOPE}] .ar-label { font-size: 13px; font-weight: 500; line-height: 1.5; color: var(--dsw-alias-label-primary); }
+[${SCOPE}] .ar-control { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; min-width: 0; }
+[${SCOPE}] .ar-badges { display: inline-flex; align-items: center; gap: 8px; margin-inline-start: auto; }
+[${SCOPE}] .ar-reset { border: none; background: none; padding: 0; font: inherit; font-size: 12px; line-height: 1.5; color: var(--dsw-alias-label-secondary); cursor: pointer; }
+[${SCOPE}] .ar-reset:disabled { cursor: default; }
+@media (hover: hover) {
+  [${SCOPE}] .ar-reset:hover:not(:disabled) { color: var(--dsw-alias-label-primary); }
+}
+[${SCOPE}] .ar-hint { grid-column: 2; margin: 0; font-size: 12px; line-height: 1.5; color: var(--dsw-alias-label-tertiary); }
+
+/* Select and text input share the shipped field geometry; only the picker's
+   arrow and padding differ. */
+[${SCOPE}] .ar-select,
+[${SCOPE}] .ar-input {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 240px;
+  height: 34px;
+  border: 0.5px solid var(--dsw-alias-border-l4);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-3);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--dsw-alias-label-primary);
+}
+[${SCOPE}] .ar-select {
+  padding: 0 32px 0 12px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%2381858C' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  background-size: 12px 12px;
+  appearance: none;
+  cursor: pointer;
+}
+[${SCOPE}] .ar-input { padding: 0 12px; }
+[${SCOPE}] .ar-input::placeholder { color: var(--dsw-alias-label-dimmed); }
+[${SCOPE}] .ar-select:focus-visible,
+[${SCOPE}] .ar-input:focus-visible { outline: none; border-color: var(--dsw-alias-state-business-primary); }
+[${SCOPE}] .ar-select:disabled,
+[${SCOPE}] .ar-input:disabled { color: var(--dsw-alias-label-tertiary); cursor: default; }
+@media (hover: hover) {
+  [${SCOPE}] .ar-select:hover:not(:disabled) { background-color: var(--dsw-alias-interactive-bg-hover); }
+}
+
+/* A switch row: the copy on the left, the control on the right. */
+[${SCOPE}] .ar-row { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 10px 0; }
+[${SCOPE}] .ar-text { display: flex; flex-direction: column; flex: 1 1 auto; gap: 4px; min-width: 0; }
+[${SCOPE}] .ar-title { font-size: 13px; font-weight: 500; line-height: 1.5; color: var(--dsw-alias-label-primary); }
+[${SCOPE}] .ar-desc { margin: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
+
+/* A quiet in-place notice: a catalog that could not be read. */
+[${SCOPE}] .ar-notice { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 8px 0 0; font-size: 12px; line-height: 1.5; color: var(--dsw-alias-label-tertiary); }
+
+/* A narrow page stacks the label above its control instead of squeezing both. */
+@media (max-width: 560px) {
+  [${SCOPE}] .ar-field { grid-template-columns: minmax(0, 1fr); }
+  [${SCOPE}] .ar-hint { grid-column: 1; }
+}
+`;
 // src/client/index.tsx
 /**
-* Settings card for Auto review model selection.
+* Settings card for Auto review, rendered as a native Plugins form.
 *
-* It renders inside the Plugins page (`plugins.bundle.config`, keyed by this
-* package's name) and edits the plugin's own volatile config fields through the
-* `configForms` service, so a change takes effect on the next reviewed call
-* without restarting the plugin. The model list comes from the Host model
-* catalog over the `remote.session` gateway; without it the same fields are
-* plain text inputs, and the card still renders.
+* The card is one page on the bundle's Plugins page, between the bundle's
+* description and its rows, so it draws no title or introduction of its own:
+* the shipped form frame supplies the save, the read-only notice, and the
+* unavailable state, and the controls below are the shipped components
+* (`SettingsForm`, `Switch`, `Tag`, `Button`) plus the row's own select and text
+* input, styled to the shipped field geometry. The only copy the page relies on
+*
+* Edits are staged and written by the form's one save, matching every shipped
+* card; the model list comes from the Host catalog over the `remote.session`
+* gateway, and without it the same rows fall back to text inputs.
 *
 * @module dsh-auto-review-model-select/client
 */
@@ -28,393 +405,448 @@ let react_jsx_runtime = require("react/jsx-runtime");
 const NS = "dsh-auto-review-model-select";
 const DICTS = {
 	en: {
-		title: "Auto review",
-		intro: "The Auto review gate asks one extra model before every tool call. By default it uses the main model and reads a strict JSON answer. These settings pick a dedicated reviewer and repair answers that break the protocol.",
-		reviewer: "Reviewer model",
-		followMain: "Follow the main model",
+		sectionModel: "Reviewer model",
+		sectionRepair: "Decision tolerance",
+		sectionReason: "Rejection reason",
+		enabled: "Enable this plugin",
+		enabledHint: "Turn it off to leave Auto review exactly as DSH ships it.",
 		provider: "Provider",
+		providerHint: "Leave it on the main model to keep the reviewer on the route the Session already uses.",
 		model: "Model",
+		modelHint: "The reviewer inherits the main model until one is chosen here.",
 		effort: "Reasoning effort",
 		effortDefault: "Model default",
-		repair: "Normalize the decision output",
+		effortHint: "Leave it on the model default unless the reviewer needs a different depth.",
+		followMain: "Follow the main model",
+		providerPlaceholder: "provider route, for example deepseek-account",
+		modelPlaceholder: "model id, for example deepseek-flash",
+		repair: "Normalize a malformed decision",
 		repairHint: "Accept prose, code fences, an unexpected reason, or a truncated finish instead of failing the call.",
 		hint: "Append a format reminder",
 		hintHint: "Repeat the JSON contract at the end of the reviewer system prompt.",
 		retry: "Retries",
 		retryHint: "Re-ask the reviewer when its answer cannot be read at all.",
+		retryNone: "No retry",
+		retryOnce: "1 retry",
+		retryTwice: "2 retries",
 		fallback: "When no decision can be read",
 		fallbackDeny: "Ask me (recommended)",
 		fallbackFail: "Fail the call",
 		fallbackHint: "\"Ask me\" turns the call into a normal approval prompt, so a reviewer slip never blocks work silently.",
-		loading: "Loading configuration…",
-		unavailable: "This entry has no editable configuration in this profile.",
-		noCatalog: "The model catalog is unavailable here, so these are free-text fields.",
-		reloadCatalog: "Reload the model catalog",
-		enabled: "Enable this plugin",
-		enabledHint: "Turn it off to leave Auto review exactly as DSH ships it.",
-		saveFailed: "The Host did not accept that change.",
-		writableHint: "The current profile layer is read-only, so these values cannot be saved.",
-		retryNone: "No retry",
-		retryOnce: "1 retry",
-		retryTwice: "2 retries",
-		modelPlaceholder: "model id, for example deepseek-flash",
-		providerPlaceholder: "provider route, for example deepseek-account",
-		reason: "Rejection reason",
 		askReason: "Ask me why after I reject",
-		askReasonHint: "A rejection can only say no, so the model would guess your intent. After it, one short question puts your reason into the model’s next step. The question never times out: skip it to settle the rejection at once."
+		askReasonHint: "A rejection can only say no, so the model would guess your intent. After it, one short question puts your reason into the model’s next step. The question never times out: skip it to settle the rejection at once.",
+		save: "Save",
+		saving: "Saving…",
+		saveFailed: "The Host did not accept that change.",
+		readOnly: "This profile stores settings read-only, so nothing here can be saved.",
+		unavailable: "This profile has no editable configuration for this entry.",
+		overridden: "Customized",
+		reset: "Reset",
+		noCatalog: "The model catalog is unavailable here, so these are free-text fields.",
+		reloadCatalog: "Reload the model catalog"
 	},
 	zh: {
-		title: "自动审查",
-		intro: "自动审查会在每次工具调用前多问一次模型：默认用主模型，并按严格的 JSON 协议读取回答。这里可以换一个专用审查模型，并把不合规的回答就地修正。",
-		reviewer: "审查模型",
-		followMain: "跟随主模型",
+		sectionModel: "审查模型",
+		sectionRepair: "输出容错",
+		sectionReason: "拒绝理由",
+		enabled: "启用本插件",
+		enabledHint: "关闭后自动审查完全按 DSH 原始行为运行。",
 		provider: "提供方",
+		providerHint: "保持“跟随主模型”时，审查沿用会话原本的提供方。",
 		model: "模型",
+		modelHint: "没有在此选择模型时，审查跟随主模型。",
 		effort: "推理强度",
 		effortDefault: "模型默认",
-		repair: "修正裁决输出",
+		effortHint: "除非审查需要不同的推理深度，否则保持模型默认。",
+		followMain: "跟随主模型",
+		providerPlaceholder: "提供方路由，例如 deepseek-account",
+		modelPlaceholder: "模型 id，例如 deepseek-flash",
+		repair: "修正不合规的裁决",
 		repairHint: "容忍前后夹杂的文字、代码围栏、多余的 reason 或被截断的结尾，而不是让调用失败。",
 		hint: "追加格式提醒",
 		hintHint: "在审查 system prompt 末尾再强调一次 JSON 协议。",
 		retry: "重试次数",
 		retryHint: "完全读不出裁决时，再问一次审查模型。",
+		retryNone: "不重试",
+		retryOnce: "1 次",
+		retryTwice: "2 次",
 		fallback: "读不出裁决时",
 		fallbackDeny: "转人工审批（推荐）",
 		fallbackFail: "让调用失败",
 		fallbackHint: "“转人工审批”会把这次调用变成普通审批弹窗，审查失误不会静默卡住工作。",
-		loading: "正在读取配置…",
-		unavailable: "当前 profile 没有这份插件的可编辑配置。",
-		noCatalog: "这里拿不到模型目录，下面按文本填写。",
-		reloadCatalog: "重新读取模型目录",
-		enabled: "启用本插件",
-		enabledHint: "关闭后自动审查完全按 DSH 原始行为运行。",
-		saveFailed: "Host 没有接受这次修改。",
-		writableHint: "当前 profile 层是只读的，这些值无法保存。",
-		retryNone: "不重试",
-		retryOnce: "1 次",
-		retryTwice: "2 次",
-		modelPlaceholder: "模型 id，例如 deepseek-flash",
-		providerPlaceholder: "提供方路由，例如 deepseek-account",
-		reason: "拒绝理由",
 		askReason: "我拒绝后，问一句为什么",
-		askReasonHint: "审批只能答“允许/拒绝”，模型只能猜你的意图。拒绝后补一句理由，它就会进入模型下一步的上下文；提问不设时限，不想写就点「跳过」。"
+		askReasonHint: "审批只能答“允许/拒绝”，模型只能猜你的意图。拒绝后补一句理由，它就会进入模型下一步的上下文；提问不设时限，不想写就点「跳过」。",
+		save: "保存",
+		saving: "正在保存…",
+		saveFailed: "Host 没有接受这次修改。",
+		readOnly: "当前 profile 以只读方式保存设置，这里的内容无法保存。",
+		unavailable: "当前 profile 没有这份插件的可编辑配置。",
+		overridden: "已自定义",
+		reset: "恢复默认",
+		noCatalog: "这里拿不到模型目录，下面按文本填写。",
+		reloadCatalog: "重新读取模型目录"
 	}
 };
-const palette = {
-	label: "var(--dsw-alias-label-primary)",
-	secondary: "var(--dsw-alias-label-secondary)",
-	border: "var(--dsw-alias-border-l1)",
-	field: "var(--dsw-alias-bg-base)",
-	error: "var(--dsw-alias-state-error-primary)"
-};
-const style = {
-	root: {
-		display: "flex",
-		flexDirection: "column",
-		gap: 14,
-		color: palette.label,
-		fontSize: 13,
-		lineHeight: 1.5
-	},
-	title: {
-		fontSize: 14,
-		fontWeight: 600,
-		margin: 0
-	},
-	intro: {
-		margin: 0,
-		color: palette.secondary,
-		maxWidth: 720
-	},
-	group: {
-		display: "flex",
-		flexDirection: "column",
-		gap: 10,
-		padding: "12px 14px",
-		border: `1px solid ${palette.border}`,
-		borderRadius: 10
-	},
-	groupTitle: {
-		fontSize: 13,
-		fontWeight: 600,
-		margin: 0
-	},
-	row: {
-		display: "grid",
-		gridTemplateColumns: "minmax(120px, 180px) minmax(0, 1fr)",
-		alignItems: "center",
-		columnGap: 12,
-		rowGap: 4
-	},
-	label: { color: palette.secondary },
-	control: {
-		display: "flex",
-		flexWrap: "wrap",
-		alignItems: "center",
-		gap: 8,
-		minWidth: 0
-	},
-	field: {
-		minWidth: 180,
-		maxWidth: 360,
-		flex: "1 1 180px",
-		background: palette.field,
-		color: palette.label,
-		border: `1px solid ${palette.border}`,
-		borderRadius: 6,
-		padding: "5px 8px",
-		font: "inherit"
-	},
-	hint: {
-		color: palette.secondary,
-		margin: 0,
-		gridColumn: "2 / -1"
-	},
-	check: {
-		display: "flex",
-		alignItems: "center",
-		gap: 8,
-		cursor: "pointer"
-	},
-	error: {
-		color: palette.error,
-		margin: 0
-	},
-	note: {
-		color: palette.secondary,
-		margin: 0
-	},
-	notice: {
-		display: "flex",
-		alignItems: "center",
-		gap: 8,
-		flexWrap: "wrap"
-	},
-	link: {
-		font: "inherit",
-		color: palette.label,
-		background: "none",
-		border: "none",
-		padding: 0,
-		cursor: "pointer",
-		textDecoration: "underline"
-	}
-};
-/** One labeled field row. */
-function Row(props) {
+/** The retry counts the picker offers, as the draft text it renders. */
+const RETRY_CHOICES = [
+	"0",
+	"1",
+	"2"
+];
+/** The frame's copy, from the card's own dictionary. */
+function formLabels(t) {
+	return {
+		unavailable: t("unavailable"),
+		readOnly: t("readOnly"),
+		saveFailed: t("saveFailed"),
+		save: t("save"),
+		saving: t("saving")
+	};
+}
+/** The attribute object that scopes the card's stylesheet. */
+const SCOPED = { [SCOPE]: "" };
+/** Render the card's own stylesheet once, inside the scoped wrapper. */
+function Scoped(props) {
 	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-		style: style.row,
+		...SCOPED,
+		children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("style", { children: STYLES }), props.children]
+	});
+}
+/**
+* A settings row: the label beside the control, the hint on its own line under
+* it, and the native override controls at the end of the control line.
+* @param props - the row's identity, its copy, its override state, and the control itself.
+* @returns the row.
+*/
+function ControlField(props) {
+	const describedBy = props.hint === void 0 ? void 0 : `${props.id}-message`;
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+		className: "ar-field",
 		children: [
-			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-				style: style.label,
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("label", {
+				className: "ar-label",
+				htmlFor: props.id,
 				children: props.label
 			}),
-			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
-				style: style.control,
-				children: props.children
+			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				className: "ar-control",
+				children: [props.children(describedBy), props.state.overridden ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+					className: "ar-badges",
+					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+						tone: "neutral",
+						children: props.t("overridden")
+					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+						type: "button",
+						className: "ar-reset",
+						disabled: props.disabled,
+						onClick: props.onReset,
+						children: props.t("reset")
+					})]
+				}) : null]
 			}),
-			props.hint === void 0 ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-				style: style.hint,
+			describedBy === void 0 ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+				className: "ar-hint",
+				id: describedBy,
 				children: props.hint
 			})
 		]
 	});
 }
 /**
-* Render the settings card.
-* @param props - the translator, the context, and the optional form handle.
-* @returns the card.
+* A switch row: the copy on the left, the override controls and the switch on
+* the right.
+* @param props - the row's copy, its field state, its reset, and what a toggle asks for.
+* @returns the row.
 */
-function Panel({ t, ctx, form }) {
+function SwitchRow(props) {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+		className: "ar-row",
+		children: [
+			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				className: "ar-text",
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+					className: "ar-title",
+					children: props.label
+				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+					className: "ar-desc",
+					children: props.hint
+				})]
+			}),
+			props.state.overridden ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+				className: "ar-badges",
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Tag, {
+					tone: "neutral",
+					children: props.t("overridden")
+				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+					type: "button",
+					className: "ar-reset",
+					disabled: props.disabled,
+					onClick: props.onReset,
+					children: props.t("reset")
+				})]
+			}) : null,
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Switch, {
+				checked: props.checked,
+				label: props.label,
+				disabled: props.disabled,
+				onChange: props.onChange
+			})
+		]
+	});
+}
+/**
+* Render the settings page.
+* @param props - the translator, the staged form, and the catalog read.
+* @returns the page's form.
+*/
+function Panel({ t, form, loadCatalog }) {
+	const state = (0, react.useSyncExternalStore)(form.subscribe, form.getSnapshot);
 	const [catalog, setCatalog] = (0, react.useState)(null);
 	const [catalogError, setCatalogError] = (0, react.useState)(null);
-	const [catalogAttempt, setCatalogAttempt] = (0, react.useState)(0);
-	const [busy, setBusy] = (0, react.useState)(false);
-	const [failure, setFailure] = (0, react.useState)(null);
-	const snapshot = (0, react.useSyncExternalStore)((listener) => form === void 0 ? () => {} : form.subscribe(listener), () => form === void 0 ? EMPTY_SNAPSHOT : form.getSnapshot());
+	const [attempt, setAttempt] = (0, react.useState)(0);
+	const sectionModelId = (0, react.useId)();
+	const sectionRepairId = (0, react.useId)();
+	const sectionReasonId = (0, react.useId)();
+	const translate = (0, react.useRef)(t);
+	translate.current = t;
 	(0, react.useEffect)(() => {
 		let alive = true;
-		const remote = remoteSession(ctx);
-		if (remote === void 0) {
-			setCatalogError(t("noCatalog"));
-			return () => {
-				alive = false;
-			};
-		}
-		remote.modelCatalog().then((result) => {
+		const read = async () => {
+			const result = await loadCatalog();
 			if (!alive) return;
-			if (result !== null && typeof result === "object" && result.ok && result.value !== void 0) setCatalog(result.value);
-			else setCatalogError(result?.error?.message ?? t("noCatalog"));
-		}, (error) => {
+			if (result === void 0) {
+				setCatalogError(translate.current("noCatalog"));
+				return;
+			}
+			if (result.ok && result.value !== void 0) {
+				setCatalogError(null);
+				setCatalog(result.value);
+				return;
+			}
+			setCatalogError(result.error?.message ?? translate.current("noCatalog"));
+		};
+		read().catch((error) => {
 			if (alive) setCatalogError(error instanceof Error ? error.message : String(error));
 		});
 		return () => {
 			alive = false;
 		};
-	}, [catalogAttempt]);
-	if (form === void 0) return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-		style: style.note,
-		children: t("unavailable")
-	});
-	if (snapshot.status === "loading") return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-		style: style.note,
-		children: t("loading")
-	});
-	if (snapshot.status === "unavailable") return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-		style: style.note,
-		children: t("unavailable")
-	});
-	const value = snapshot.value ?? {};
-	const writable = snapshot.writable !== false;
-	const disabled = !writable || busy;
+	}, [attempt, loadCatalog]);
+	const disabled = !state.writable || state.saving;
 	const groups = catalog?.groups ?? [];
-	const retryCatalog = () => {
-		setCatalogError(null);
-		setCatalogAttempt((attempt) => attempt + 1);
-	};
-	const commit = async (field, next) => {
-		if (form === void 0) return false;
-		setBusy(true);
-		setFailure(null);
-		try {
-			if (await form.set(field, next) !== true) {
-				setFailure(t("saveFailed"));
-				return false;
-			}
-			return true;
-		} catch (error) {
-			setFailure(error instanceof Error ? error.message : String(error));
-			return false;
-		} finally {
-			setBusy(false);
-		}
-	};
-	const provider = typeof value.provider === "string" ? value.provider : "";
-	const model = typeof value.model === "string" ? value.model : "";
+	const provider = state.provider.text.trim();
+	const model = state.model.text.trim();
+	const effortText = state.reasoningEffort.text.trim();
 	const group = groups.find((candidate) => candidate.id === provider);
 	const selectedModel = group?.models.find((candidate) => candidate.id === model);
 	const efforts = selectedModel?.reasoning?.efforts ?? [];
-	const effort = typeof value.reasoningEffort === "string" ? value.reasoningEffort : "";
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-		style: style.root,
+	const catalogUnavailable = catalog === null;
+	/**
+	* Stage the clears a route change implies: a model the provider does not
+	* serve falls back to the main model, and an effort the chosen model does
+	* not offer falls back to the model default. Compatible selections stay.
+	* @param providerAfter - provider the route now names.
+	* @param modelAfter - model the route now names.
+	*/
+	const settleRoute = (providerAfter, modelAfter) => {
+		const providerId = providerAfter.trim();
+		const modelId = modelAfter.trim();
+		if (providerId === "" || catalogUnavailable) return;
+		const models = groups.find((candidate) => candidate.id === providerId)?.models ?? [];
+		if (modelId !== "" && !models.some((candidate) => candidate.id === modelId)) {
+			form.edit("model", "");
+			if (form.getSnapshot().reasoningEffort.text.trim() !== "") form.edit("reasoningEffort", "");
+			return;
+		}
+		if (modelId === "") return;
+		const offered = models.find((candidate) => candidate.id === modelId)?.reasoning?.efforts ?? [];
+		const effort = form.getSnapshot().reasoningEffort.text.trim();
+		if (effort !== "" && !offered.some((candidate) => candidate.id === effort)) form.edit("reasoningEffort", "");
+	};
+	const chooseProvider = (next) => {
+		form.edit("provider", next);
+		settleRoute(next, form.getSnapshot().model.text);
+	};
+	const resetProvider = () => {
+		form.resetField("provider");
+		const after = form.getSnapshot();
+		settleRoute(after.provider.text, after.model.text);
+	};
+	const chooseModel = (next) => {
+		form.edit("model", next);
+		settleRoute(form.getSnapshot().provider.text, next);
+	};
+	const resetModel = () => {
+		form.resetField("model");
+		const after = form.getSnapshot();
+		settleRoute(after.provider.text, after.model.text);
+	};
+	(0, react.useEffect)(() => {
+		form.beforeSave = () => {
+			const current = form.getSnapshot();
+			settleRoute(current.provider.text, current.model.text);
+		};
+		return () => {
+			form.beforeSave = void 0;
+		};
+	});
+	const providerField = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ControlField, {
+		id: "plugin-config-auto-review-provider",
+		label: t("provider"),
+		hint: t("providerHint"),
+		state: state.provider,
+		disabled,
+		t,
+		onReset: resetProvider,
+		children: (describedBy) => catalogUnavailable ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
+			id: "plugin-config-auto-review-provider",
+			className: "ar-input",
+			type: "text",
+			value: state.provider.text,
+			placeholder: t("providerPlaceholder"),
+			disabled,
+			"aria-describedby": describedBy,
+			onChange: (event) => {
+				form.edit("provider", event.target.value);
+			}
+		}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("select", {
+			id: "plugin-config-auto-review-provider",
+			className: "ar-select",
+			value: provider,
+			disabled,
+			"aria-describedby": describedBy,
+			onChange: (event) => {
+				chooseProvider(event.target.value);
+			},
+			children: [
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
+					value: "",
+					children: t("followMain")
+				}),
+				groups.map((candidate) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
+					value: candidate.id,
+					children: candidate.name || candidate.id
+				}, candidate.id)),
+				provider !== "" && group === void 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
+					value: provider,
+					children: provider
+				}) : null
+			]
+		})
+	});
+	const modelField = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ControlField, {
+		id: "plugin-config-auto-review-model",
+		label: t("model"),
+		hint: t("modelHint"),
+		state: state.model,
+		disabled,
+		t,
+		onReset: resetModel,
+		children: (describedBy) => catalogUnavailable ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
+			id: "plugin-config-auto-review-model",
+			className: "ar-input",
+			type: "text",
+			value: state.model.text,
+			placeholder: t("modelPlaceholder"),
+			disabled: disabled || provider === "",
+			"aria-describedby": describedBy,
+			onChange: (event) => {
+				chooseModel(event.target.value);
+			}
+		}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("select", {
+			id: "plugin-config-auto-review-model",
+			className: "ar-select",
+			value: model,
+			disabled: disabled || provider === "",
+			"aria-describedby": describedBy,
+			onChange: (event) => {
+				chooseModel(event.target.value);
+			},
+			children: [
+				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
+					value: "",
+					children: t("followMain")
+				}),
+				(group?.models ?? []).map((candidate) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
+					value: candidate.id,
+					children: candidate.name || candidate.id
+				}, candidate.id)),
+				model !== "" && selectedModel === void 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
+					value: model,
+					children: model
+				}) : null
+			]
+		})
+	});
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Scoped, { children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(_deepseek_ai_dsh_client_ui_primitives.SettingsForm, {
+		labels: formLabels(t),
+		state,
+		onSave: () => {
+			form.save();
+		},
+		onDiscard: () => {
+			form.discard();
+		},
 		children: [
-			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", {
-				style: style.title,
-				children: t("title")
-			}),
-			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-				style: style.intro,
-				children: t("intro")
-			}),
-			writable ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-				style: style.note,
-				children: t("writableHint")
-			}),
-			/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row, {
-				label: t("enabled"),
-				hint: t("enabledHint"),
-				children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("label", {
-					style: style.check,
-					children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
-						type: "checkbox",
-						checked: value.enabled !== false,
-						disabled,
-						onChange: (event) => void commit("enabled", event.target.checked)
-					}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("enabled") })]
+			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("section", {
+				className: "ar-section",
+				children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(SwitchRow, {
+					label: t("enabled"),
+					hint: t("enabledHint"),
+					checked: state.enabled.text !== "false",
+					state: state.enabled,
+					disabled,
+					t,
+					onChange: (next) => {
+						form.edit("enabled", next ? "true" : "false");
+					},
+					onReset: () => {
+						form.resetField("enabled");
+					}
 				})
 			}),
-			catalogError === null ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-				style: style.notice,
-				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-					style: style.note,
-					children: catalogError
-				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
-					type: "button",
-					style: style.link,
-					onClick: retryCatalog,
-					children: t("reloadCatalog")
-				})]
-			}),
-			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-				style: style.group,
+			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
+				className: "ar-section",
+				"aria-labelledby": sectionModelId,
 				children: [
-					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h5", {
-						style: style.groupTitle,
-						children: t("reviewer")
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", {
+						className: "ar-section-title",
+						id: sectionModelId,
+						children: t("sectionModel")
 					}),
-					/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row, {
-						label: t("provider"),
-						children: catalog === null ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(TextInput, {
-							value: provider,
-							placeholder: t("providerPlaceholder"),
-							disabled,
-							onCommit: (next) => commit("provider", next)
-						}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("select", {
-							style: style.field,
-							value: provider,
-							disabled,
-							"aria-label": t("provider"),
-							onChange: (event) => {
-								const next = event.target.value;
-								commit("provider", next).then((accepted) => {
-									if (!accepted) return;
-									const nextGroup = groups.find((candidate) => candidate.id === next);
-									if (next !== "" && !(nextGroup?.models.some((candidate) => candidate.id === model) ?? false)) commit("model", "");
-								});
+					catalogError === null ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("p", {
+						className: "ar-notice",
+						role: "status",
+						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: catalogError }), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+							variant: "outline",
+							size: "sm",
+							onClick: () => {
+								setAttempt((value) => value + 1);
 							},
-							children: [
-								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
-									value: "",
-									children: t("followMain")
-								}),
-								groups.map((candidate) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
-									value: candidate.id,
-									children: candidate.name || candidate.id
-								}, candidate.id)),
-								provider !== "" && group === void 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
-									value: provider,
-									children: provider
-								}) : null
-							]
-						})
+							children: t("reloadCatalog")
+						})]
 					}),
-					/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row, {
-						label: t("model"),
-						children: catalog === null ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(TextInput, {
-							value: model,
-							placeholder: t("modelPlaceholder"),
-							disabled: disabled || provider === "",
-							onCommit: (next) => commit("model", next)
-						}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("select", {
-							style: style.field,
-							value: provider === "" ? "" : model,
-							disabled: disabled || provider === "",
-							"aria-label": t("model"),
-							onChange: (event) => void commit("model", event.target.value),
-							children: [
-								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
-									value: "",
-									children: t("followMain")
-								}),
-								(group?.models ?? []).map((candidate) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
-									value: candidate.id,
-									children: candidate.name || candidate.id
-								}, candidate.id)),
-								model !== "" && selectedModel === void 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
-									value: model,
-									children: model
-								}) : null
-							]
-						})
-					}),
-					efforts.length === 0 ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row, {
+					providerField,
+					modelField,
+					efforts.length === 0 ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ControlField, {
+						id: "plugin-config-auto-review-effort",
 						label: t("effort"),
-						children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("select", {
-							style: style.field,
-							value: effort,
+						hint: t("effortHint"),
+						state: state.reasoningEffort,
+						disabled,
+						t,
+						onReset: () => {
+							form.resetField("reasoningEffort");
+						},
+						children: (describedBy) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("select", {
+							id: "plugin-config-auto-review-effort",
+							className: "ar-select",
+							value: effortText,
 							disabled,
-							"aria-label": t("effort"),
-							onChange: (event) => void commit("reasoningEffort", event.target.value),
+							"aria-describedby": describedBy,
+							onChange: (event) => {
+								form.edit("reasoningEffort", event.target.value);
+							},
 							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
 								value: "",
 								children: t("effortDefault")
@@ -426,48 +858,62 @@ function Panel({ t, ctx, form }) {
 					})
 				]
 			}),
-			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-				style: style.group,
+			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
+				className: "ar-section",
+				"aria-labelledby": sectionRepairId,
 				children: [
-					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h5", {
-						style: style.groupTitle,
-						children: t("repair")
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", {
+						className: "ar-section-title",
+						id: sectionRepairId,
+						children: t("sectionRepair")
 					}),
-					/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row, {
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)(SwitchRow, {
 						label: t("repair"),
 						hint: t("repairHint"),
-						children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("label", {
-							style: style.check,
-							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
-								type: "checkbox",
-								checked: value.repair !== false,
-								disabled,
-								onChange: (event) => void commit("repair", event.target.checked)
-							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("repair") })]
-						})
+						checked: state.repair.text !== "false",
+						state: state.repair,
+						disabled,
+						t,
+						onChange: (next) => {
+							form.edit("repair", next ? "true" : "false");
+						},
+						onReset: () => {
+							form.resetField("repair");
+						}
 					}),
-					/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row, {
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)(SwitchRow, {
 						label: t("hint"),
 						hint: t("hintHint"),
-						children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("label", {
-							style: style.check,
-							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
-								type: "checkbox",
-								checked: value.hint !== false,
-								disabled,
-								onChange: (event) => void commit("hint", event.target.checked)
-							}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("hint") })]
-						})
+						checked: state.hint.text !== "false",
+						state: state.hint,
+						disabled,
+						t,
+						onChange: (next) => {
+							form.edit("hint", next ? "true" : "false");
+						},
+						onReset: () => {
+							form.resetField("hint");
+						}
 					}),
-					/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row, {
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)(ControlField, {
+						id: "plugin-config-auto-review-retry",
 						label: t("retry"),
 						hint: t("retryHint"),
-						children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("select", {
-							style: style.field,
-							value: String(typeof value.retry === "number" ? value.retry : 1),
+						state: state.retry,
+						disabled,
+						t,
+						onReset: () => {
+							form.resetField("retry");
+						},
+						children: (describedBy) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("select", {
+							id: "plugin-config-auto-review-retry",
+							className: "ar-select",
+							value: state.retry.text,
 							disabled,
-							"aria-label": t("retry"),
-							onChange: (event) => void commit("retry", Number(event.target.value)),
+							"aria-describedby": describedBy,
+							onChange: (event) => {
+								form.edit("retry", event.target.value);
+							},
 							children: [
 								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
 									value: "0",
@@ -480,19 +926,34 @@ function Panel({ t, ctx, form }) {
 								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
 									value: "2",
 									children: t("retryTwice")
+								}),
+								RETRY_CHOICES.includes(state.retry.text) ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
+									value: state.retry.text,
+									disabled: true,
+									children: state.retry.text
 								})
 							]
 						})
 					}),
-					/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row, {
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)(ControlField, {
+						id: "plugin-config-auto-review-fallback",
 						label: t("fallback"),
 						hint: t("fallbackHint"),
-						children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("select", {
-							style: style.field,
-							value: value.fallback === "fail" ? "fail" : "deny",
+						state: state.fallback,
+						disabled,
+						t,
+						onReset: () => {
+							form.resetField("fallback");
+						},
+						children: (describedBy) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("select", {
+							id: "plugin-config-auto-review-fallback",
+							className: "ar-select",
+							value: state.fallback.text,
 							disabled,
-							"aria-label": t("fallback"),
-							onChange: (event) => void commit("fallback", event.target.value),
+							"aria-describedby": describedBy,
+							onChange: (event) => {
+								form.edit("fallback", event.target.value);
+							},
 							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
 								value: "deny",
 								children: t("fallbackDeny")
@@ -504,61 +965,52 @@ function Panel({ t, ctx, form }) {
 					})
 				]
 			}),
-			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-				style: style.group,
-				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h5", {
-					style: style.groupTitle,
-					children: t("reason")
-				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Row, {
+			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
+				className: "ar-section",
+				"aria-labelledby": sectionReasonId,
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", {
+					className: "ar-section-title",
+					id: sectionReasonId,
+					children: t("sectionReason")
+				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(SwitchRow, {
 					label: t("askReason"),
 					hint: t("askReasonHint"),
-					children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("label", {
-						style: style.check,
-						children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
-							type: "checkbox",
-							checked: value.askReason !== false,
-							disabled,
-							onChange: (event) => void commit("askReason", event.target.checked)
-						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("askReason") })]
-					})
+					checked: state.askReason.text !== "false",
+					state: state.askReason,
+					disabled,
+					t,
+					onChange: (next) => {
+						form.edit("askReason", next ? "true" : "false");
+					},
+					onReset: () => {
+						form.resetField("askReason");
+					}
 				})]
-			}),
-			failure === null ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-				style: style.error,
-				role: "alert",
-				children: failure
 			})
 		]
-	});
+	}) });
 }
-const EMPTY_SNAPSHOT = { status: "unavailable" };
+/** The state a card without a served namespace shows: the native form's own unavailable line. */
+function Unavailable({ t }) {
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Scoped, { children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.SettingsForm, {
+		labels: formLabels(t),
+		state: {
+			available: false,
+			writable: false,
+			dirty: false,
+			invalid: false,
+			saving: false,
+			failed: false
+		},
+		onSave: () => {},
+		onDiscard: () => {},
+		children: null
+	}) });
+}
 /** Resolve the injected `remote.session` gateway. */
 function remoteSession(ctx) {
 	const session = ctx.get("remote.session");
 	return typeof session?.modelCatalog === "function" ? session : void 0;
-}
-/** A text field that commits on blur or Enter, not on every keystroke. */
-function TextInput(props) {
-	const [draft, setDraft] = (0, react.useState)(props.value);
-	(0, react.useEffect)(() => setDraft(props.value), [props.value]);
-	const commit = () => {
-		if (draft !== props.value) props.onCommit(draft);
-	};
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
-		style: style.field,
-		type: "text",
-		value: draft,
-		placeholder: props.placeholder,
-		disabled: props.disabled,
-		onChange: (event) => setDraft(event.target.value),
-		onBlur: commit,
-		onKeyDown: (event) => {
-			if (event.key === "Enter") {
-				event.preventDefault();
-				commit();
-			}
-		}
-	});
 }
 /** Register the card when the plugin loads. */
 const inject = [
@@ -568,7 +1020,7 @@ const inject = [
 	"remote.session"
 ];
 /**
-* Install the settings card.
+* Install the settings page.
 * @param ctx - the Client plugin context.
 */
 function apply(ctx) {
@@ -582,19 +1034,29 @@ function apply(ctx) {
 	}, "auto-review-model-select: locale dictionary");
 	const fallback = ctx.locale.bind(NS);
 	let cached;
+	ctx.effect(() => () => {
+		cached?.dispose();
+	}, "auto-review-model-select: settings form");
 	/** Resolve the entry's form once the settings service and namespace exist. */
-	const form = () => {
+	const settings = () => {
 		if (cached !== void 0) return cached;
 		const service = ctx.get("configForms");
 		if (typeof service?.get !== "function") return void 0;
-		cached = service.get(NS);
+		cached = new ReviewSettingsForm(service.get(NS));
 		return cached;
 	};
-	const Card = (props) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Panel, {
-		t: props.t ?? fallback,
-		ctx,
-		form: form()
-	});
+	/** Read the model catalog through the page's session gateway. */
+	const loadCatalog = async () => remoteSession(ctx)?.modelCatalog();
+	const Card = (props) => {
+		const t = props.t ?? fallback;
+		const form = settings();
+		if (form === void 0) return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Unavailable, { t });
+		return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Panel, {
+			t,
+			form,
+			loadCatalog
+		});
+	};
 	ctx.slots.inject("plugins.bundle.config", () => ctx.slots.register({
 		name: "plugins.bundle.config",
 		key: NS,

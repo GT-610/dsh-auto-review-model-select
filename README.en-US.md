@@ -100,7 +100,9 @@ Then run `pnpm dev` (`tsdown --watch`). A Client change takes effect on a page r
 
 `provider` and `model` must be set together: setting only one follows the main model rather than switching half the route.
 
-The same fields can be set on the plugin row in `cordis.patch.yml`; the settings card edits that same configuration. Fields are volatile, so a change applies to the next reviewed call without restarting the plugin.
+The same fields can be set on the plugin row in `cordis.patch.yml`; the settings card edits that same configuration.
+
+The card is a native form on the bundle's Plugins page: edits are staged, one **Save** writes them as a single change, and leaving the page drops the drafts. Fields are volatile, so a saved change applies to the next reviewed call without restarting the plugin. The card's own "Enable this plugin" switch controls the plugin's behaviour and is independent of the bundle switch in the page's header.
 
 ## How it works
 
@@ -136,6 +138,8 @@ pnpm test    # rebuild the client artifact, then run the tests
 `dist/` is committed, and CI rebuilds it and compares: a drifted artifact fails the build. Release and artifact conventions are in the [development notes](docs/development.md).
 
 The client artifact may only `require` modules from the shell's frozen module table; `scripts/check-client-purity.mjs` reads the emitted bundle and refuses anything else. That failure never surfaces in typechecking or tests — it only shows up at runtime, silently.
+
+The card builds on the shell's own `@deepseek-ai/dsh-client-ui-primitives` (`SettingsForm`, `Switch`, `Tag`, `Button`), so it shares the shipped forms' components and metrics; the field rows, dropdowns and text inputs are drawn here, styled rule for rule after the native field (`src/client/styles.ts`). A Node test cannot load that package, so `tests/stubs/primitives.mjs` stands in for it.
 
 ## Compatibility
 

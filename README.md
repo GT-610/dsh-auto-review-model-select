@@ -100,7 +100,9 @@ New-Item -ItemType SymbolicLink -Path "$env:USERPROFILE\.dsh\profiles\<profile>\
 
 `provider` 和 `model` 要一起填写：只填其中一个时按「跟随主模型」处理，不会只换一半。
 
-也可以直接写在 `cordis.patch.yml` 的插件行里；设置页改的是同一份配置（字段是 volatile 的，改完下一次审查即生效，不重启插件）。
+也可以直接写在 `cordis.patch.yml` 的插件行里；设置页改的是同一份配置。
+
+设置页就是插件页里的原生表单：改动先暂存，点「保存」才作为一个整体写入，离开页面即丢弃草稿。字段是 volatile 的，保存后下一次审查即生效，不重启插件。表单里的「启用本插件」是插件自身的行为开关，与插件页右上角那个 bundle 启停相互独立。
 
 ## 原理
 
@@ -136,6 +138,8 @@ pnpm test    # 重新构建客户端产物并跑测试
 `dist/` 随仓库提交，CI 会重新构建并比对，产物漂移直接失败。发布流程与产物约定见 [开发说明](docs/development.md)。
 
 客户端产物只能 `require` 外壳冻结模块表里的模块；`scripts/check-client-purity.mjs` 读取构建结果拒绝越界请求——这类错误不会在类型检查或测试阶段暴露，只会在运行时静默失效。
+
+设置卡片直接使用外壳冻结模块表里的 `@deepseek-ai/dsh-client-ui-primitives`（`SettingsForm`、`Switch`、`Tag`、`Button`），所以它和 DSH 自带插件的表单是同一套组件与尺寸；字段行、下拉框和文本框由插件自己绘制，样式逐条对齐原生字段（见 `src/client/styles.ts`）。测试进程加载不了这个包，`tests/stubs/primitives.mjs` 是它与卡片之间的替身。
 
 ## 兼容性
 

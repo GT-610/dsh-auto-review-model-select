@@ -8,6 +8,49 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 _Nothing yet._
 
+## [0.3.0] - 2026-12-02
+
+### Changed
+
+- The settings card is now DSH's native Plugins form. It renders through the
+  shell's own `@deepseek-ai/dsh-client-ui-primitives` — `SettingsForm` for the
+  frame, the read-only notice and the save, `Switch` for the four toggles, `Tag`
+  and `Button` for the override badges and the catalog reload — and its field
+  rows, dropdowns and text inputs copy the shipped field metrics and tokens
+  (`src/client/styles.ts`). It no longer draws its own title or introduction:
+  the Plugins page already prints the bundle's name and description above the
+  card.
+- The field row puts the label beside its control and the explanation on its
+  own line under it, and entries of one section carry no dividers — only the
+  section spacing — so the page stays compact at a handful of wide controls.
+- Edits are staged and written by one **Save**, as on every shipped settings
+  page, instead of one write per keystroke. Leaving the page drops the drafts.
+  A refused or failed save keeps them and says so beside the control.
+
+### Fixed
+
+- Choosing another model or provider now clears a staged reasoning effort the
+  chosen route does not offer, so the reviewer never receives a level its route
+  did not declare. A Reset runs the same check.
+- Clearing the provider, model, or effort control saves an empty value instead
+  of removing the override, so "follow the main model" survives a
+  composition-layer default; only Reset re-inherits.
+- A save the Host refuses keeps its drafts and re-fences the next attempt at
+  the latest revision, so correcting a draft can land instead of every retry
+  meeting the same conflict.
+- A save that changes the route re-checks it against the configuration the Host
+  holds now, so a concurrent change to the model cannot be written alongside a
+  staged provider that does not serve it.
+- A provider or model typed with surrounding spaces is compared after trimming,
+  so it saves as the trimmed id instead of being cleared as unknown.
+- A `retry` value written outside 0–2 in `cordis.patch.yml` now shows in the
+  picker as a disabled entry instead of leaving the control blank.
+
+### Added
+
+- Fields the user layer carries show the native "customized" tag and a reset,
+  which stages a clear back to the composition layer.
+
 ## [0.2.1] - 2026-12-01
 
 ### Fixed
@@ -135,7 +178,8 @@ _Nothing yet._
 - The plugin changes only the review request. The main model, the Auto sandbox
   and the approval semantics are untouched.
 
-[Unreleased]: https://github.com/GT-610/dsh-auto-review-model-select/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/GT-610/dsh-auto-review-model-select/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/GT-610/dsh-auto-review-model-select/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/GT-610/dsh-auto-review-model-select/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/GT-610/dsh-auto-review-model-select/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/GT-610/dsh-auto-review-model-select/compare/v0.1.0...v0.1.1

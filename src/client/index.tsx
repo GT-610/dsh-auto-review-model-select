@@ -1,17 +1,32 @@
 /**
- * Settings card for Auto review model selection.
+ * Settings card for Auto review, rendered as a native Plugins form.
  *
- * It renders inside the Plugins page (`plugins.bundle.config`, keyed by this
- * package's name) and edits the plugin's own volatile config fields through the
- * `configForms` service, so a change takes effect on the next reviewed call
- * without restarting the plugin. The model list comes from the Host model
- * catalog over the `remote.session` gateway; without it the same fields are
- * plain text inputs, and the card still renders.
+ * The card is one page on the bundle's Plugins page, between the bundle's
+ * description and its rows, so it draws no title or introduction of its own:
+ * the shipped form frame supplies the save, the read-only notice, and the
+ * unavailable state, and the controls below are the shipped components
+ * (`SettingsForm`, `Switch`, `Tag`, `Button`) plus the row's own select and text
+ * input, styled to the shipped field geometry. The only copy the page relies on
+ *
+ * Edits are staged and written by the form's one save, matching every shipped
+ * card; the model list comes from the Host catalog over the `remote.session`
+ * gateway, and without it the same rows fall back to text inputs.
  *
  * @module dsh-auto-review-model-select/client
  */
 
-import { useEffect, useSyncExternalStore, useState, type CSSProperties, type ReactElement } from 'react';
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactElement, type ReactNode } from 'react';
+
+import {
+  Button,
+  SettingsForm,
+  Switch,
+  Tag,
+  type SettingsFormLabels,
+} from '@deepseek-ai/dsh-client-ui-primitives';
+
+import { ReviewSettingsForm, type FieldState } from './form.ts';
+import { SCOPE, STYLES } from './styles.ts';
 
 /**
  * Settings namespace, slot key and bundle name are one string: the patch row id
@@ -21,82 +36,90 @@ const NS = 'dsh-auto-review-model-select';
 
 /** Copy per built-in locale; untranslated locales fall back to English. */
 const en: Record<string, string> = {
-  title: 'Auto review',
-  intro:
-    'The Auto review gate asks one extra model before every tool call. By default it uses the main model and reads a strict JSON answer. These settings pick a dedicated reviewer and repair answers that break the protocol.',
-  reviewer: 'Reviewer model',
-  followMain: 'Follow the main model',
+  sectionModel: 'Reviewer model',
+  sectionRepair: 'Decision tolerance',
+  sectionReason: 'Rejection reason',
+  enabled: 'Enable this plugin',
+  enabledHint: 'Turn it off to leave Auto review exactly as DSH ships it.',
   provider: 'Provider',
+  providerHint: 'Leave it on the main model to keep the reviewer on the route the Session already uses.',
   model: 'Model',
+  modelHint: 'The reviewer inherits the main model until one is chosen here.',
   effort: 'Reasoning effort',
   effortDefault: 'Model default',
-  repair: 'Normalize the decision output',
+  effortHint: 'Leave it on the model default unless the reviewer needs a different depth.',
+  followMain: 'Follow the main model',
+  providerPlaceholder: 'provider route, for example deepseek-account',
+  modelPlaceholder: 'model id, for example deepseek-flash',
+  repair: 'Normalize a malformed decision',
   repairHint: 'Accept prose, code fences, an unexpected reason, or a truncated finish instead of failing the call.',
   hint: 'Append a format reminder',
   hintHint: 'Repeat the JSON contract at the end of the reviewer system prompt.',
   retry: 'Retries',
   retryHint: 'Re-ask the reviewer when its answer cannot be read at all.',
+  retryNone: 'No retry',
+  retryOnce: '1 retry',
+  retryTwice: '2 retries',
   fallback: 'When no decision can be read',
   fallbackDeny: 'Ask me (recommended)',
   fallbackFail: 'Fail the call',
   fallbackHint:
     '"Ask me" turns the call into a normal approval prompt, so a reviewer slip never blocks work silently.',
-  loading: 'Loading configuration…',
-  unavailable: 'This entry has no editable configuration in this profile.',
-  noCatalog: 'The model catalog is unavailable here, so these are free-text fields.',
-  reloadCatalog: 'Reload the model catalog',
-  enabled: 'Enable this plugin',
-  enabledHint: 'Turn it off to leave Auto review exactly as DSH ships it.',
-  saveFailed: 'The Host did not accept that change.',
-  writableHint: 'The current profile layer is read-only, so these values cannot be saved.',
-  retryNone: 'No retry',
-  retryOnce: '1 retry',
-  retryTwice: '2 retries',
-  modelPlaceholder: 'model id, for example deepseek-flash',
-  providerPlaceholder: 'provider route, for example deepseek-account',
-  reason: 'Rejection reason',
   askReason: 'Ask me why after I reject',
   askReasonHint:
     'A rejection can only say no, so the model would guess your intent. After it, one short question puts your reason into the model’s next step. The question never times out: skip it to settle the rejection at once.',
+  save: 'Save',
+  saving: 'Saving…',
+  saveFailed: 'The Host did not accept that change.',
+  readOnly: 'This profile stores settings read-only, so nothing here can be saved.',
+  unavailable: 'This profile has no editable configuration for this entry.',
+  overridden: 'Customized',
+  reset: 'Reset',
+  noCatalog: 'The model catalog is unavailable here, so these are free-text fields.',
+  reloadCatalog: 'Reload the model catalog',
 };
 
 const zh: Record<string, string> = {
-  title: '自动审查',
-  intro:
-    '自动审查会在每次工具调用前多问一次模型：默认用主模型，并按严格的 JSON 协议读取回答。这里可以换一个专用审查模型，并把不合规的回答就地修正。',
-  reviewer: '审查模型',
-  followMain: '跟随主模型',
+  sectionModel: '审查模型',
+  sectionRepair: '输出容错',
+  sectionReason: '拒绝理由',
+  enabled: '启用本插件',
+  enabledHint: '关闭后自动审查完全按 DSH 原始行为运行。',
   provider: '提供方',
+  providerHint: '保持“跟随主模型”时，审查沿用会话原本的提供方。',
   model: '模型',
+  modelHint: '没有在此选择模型时，审查跟随主模型。',
   effort: '推理强度',
   effortDefault: '模型默认',
-  repair: '修正裁决输出',
+  effortHint: '除非审查需要不同的推理深度，否则保持模型默认。',
+  followMain: '跟随主模型',
+  providerPlaceholder: '提供方路由，例如 deepseek-account',
+  modelPlaceholder: '模型 id，例如 deepseek-flash',
+  repair: '修正不合规的裁决',
   repairHint: '容忍前后夹杂的文字、代码围栏、多余的 reason 或被截断的结尾，而不是让调用失败。',
   hint: '追加格式提醒',
   hintHint: '在审查 system prompt 末尾再强调一次 JSON 协议。',
   retry: '重试次数',
   retryHint: '完全读不出裁决时，再问一次审查模型。',
+  retryNone: '不重试',
+  retryOnce: '1 次',
+  retryTwice: '2 次',
   fallback: '读不出裁决时',
   fallbackDeny: '转人工审批（推荐）',
   fallbackFail: '让调用失败',
   fallbackHint: '“转人工审批”会把这次调用变成普通审批弹窗，审查失误不会静默卡住工作。',
-  loading: '正在读取配置…',
-  unavailable: '当前 profile 没有这份插件的可编辑配置。',
-  noCatalog: '这里拿不到模型目录，下面按文本填写。',
-  reloadCatalog: '重新读取模型目录',
-  enabled: '启用本插件',
-  enabledHint: '关闭后自动审查完全按 DSH 原始行为运行。',
-  saveFailed: 'Host 没有接受这次修改。',
-  writableHint: '当前 profile 层是只读的，这些值无法保存。',
-  retryNone: '不重试',
-  retryOnce: '1 次',
-  retryTwice: '2 次',
-  modelPlaceholder: '模型 id，例如 deepseek-flash',
-  providerPlaceholder: '提供方路由，例如 deepseek-account',
-  reason: '拒绝理由',
   askReason: '我拒绝后，问一句为什么',
   askReasonHint:
     '审批只能答“允许/拒绝”，模型只能猜你的意图。拒绝后补一句理由，它就会进入模型下一步的上下文；提问不设时限，不想写就点「跳过」。',
+  save: '保存',
+  saving: '正在保存…',
+  saveFailed: 'Host 没有接受这次修改。',
+  readOnly: '当前 profile 以只读方式保存设置，这里的内容无法保存。',
+  unavailable: '当前 profile 没有这份插件的可编辑配置。',
+  overridden: '已自定义',
+  reset: '恢复默认',
+  noCatalog: '这里拿不到模型目录，下面按文本填写。',
+  reloadCatalog: '重新读取模型目录',
 };
 
 const DICTS: Record<string, Record<string, string>> = {
@@ -130,27 +153,13 @@ interface CatalogResult {
   error?: { message?: string };
 }
 
-/** A form snapshot for one settings namespace. */
-interface FormSnapshot {
-  status?: string;
-  value?: Record<string, unknown>;
-  writable?: boolean;
-}
-
-/** The `configForms` entry handle. */
-interface FormHandle {
-  getSnapshot(): FormSnapshot;
-  subscribe(listener: () => void): () => void;
-  set(field: string, value: unknown): Promise<boolean>;
-}
-
 /** The `remote.session` gateway face this card uses. */
 interface RemoteSession {
   modelCatalog(): Promise<CatalogResult>;
 }
 
 /** The Client context surface this plugin uses. */
-export interface ClientContext {
+interface ClientContext {
   get(name: string): unknown;
   effect(execute: () => void | (() => void), label?: string): void;
   slots: {
@@ -163,353 +172,423 @@ export interface ClientContext {
   };
 }
 
-const palette = {
-  label: 'var(--dsw-alias-label-primary)',
-  secondary: 'var(--dsw-alias-label-secondary)',
-  border: 'var(--dsw-alias-border-l1)',
-  field: 'var(--dsw-alias-bg-base)',
-  error: 'var(--dsw-alias-state-error-primary)',
-};
+/** The retry counts the picker offers, as the draft text it renders. */
+const RETRY_CHOICES = ['0', '1', '2'];
 
-const style: Record<string, CSSProperties> = {
-  root: { display: 'flex', flexDirection: 'column', gap: 14, color: palette.label, fontSize: 13, lineHeight: 1.5 },
-  title: { fontSize: 14, fontWeight: 600, margin: 0 },
-  intro: { margin: 0, color: palette.secondary, maxWidth: 720 },
-  group: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: 10,
-    padding: '12px 14px',
-    border: `1px solid ${palette.border}`,
-    borderRadius: 10,
-  },
-  groupTitle: { fontSize: 13, fontWeight: 600, margin: 0 },
-  row: {
-    display: 'grid',
-    gridTemplateColumns: 'minmax(120px, 180px) minmax(0, 1fr)',
-    alignItems: 'center',
-    columnGap: 12,
-    rowGap: 4,
-  },
-  label: { color: palette.secondary },
-  control: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, minWidth: 0 },
-  field: {
-    minWidth: 180,
-    maxWidth: 360,
-    flex: '1 1 180px',
-    background: palette.field,
-    color: palette.label,
-    border: `1px solid ${palette.border}`,
-    borderRadius: 6,
-    padding: '5px 8px',
-    font: 'inherit',
-  },
-  hint: { color: palette.secondary, margin: 0, gridColumn: '2 / -1' },
-  check: { display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' },
-  error: { color: palette.error, margin: 0 },
-  note: { color: palette.secondary, margin: 0 },
-  notice: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
-  link: {
-    font: 'inherit',
-    color: palette.label,
-    background: 'none',
-    border: 'none',
-    padding: 0,
-    cursor: 'pointer',
-    textDecoration: 'underline',
-  },
-};
+/** A translate reader for the card. */
+type Translate = (key: string) => string;
 
-/** One labeled field row. */
-function Row(props: { label: string; hint?: string; children: unknown }): ReactElement {
-  return (
-    <div style={style.row}>
-      <span style={style.label}>{props.label}</span>
-      <div style={style.control}>{props.children as never}</div>
-      {props.hint === undefined ? null : <p style={style.hint}>{props.hint}</p>}
-    </div>
-  );
+/** Props the slot hands the card, plus what it closes over. */
+interface PanelProps {
+  t: Translate;
+  form: ReviewSettingsForm;
+  /** Read the Host model catalog; undefined when this page has no session gateway. */
+  loadCatalog: () => Promise<CatalogResult | undefined>;
 }
 
-/** Props the card receives from the slot plus the bound form and context. */
-interface PanelProps {
-  t: (key: string) => string;
-  ctx: ClientContext;
-  form?: FormHandle;
+/** The frame's copy, from the card's own dictionary. */
+function formLabels(t: Translate): SettingsFormLabels {
+  return {
+    unavailable: t('unavailable'),
+    readOnly: t('readOnly'),
+    saveFailed: t('saveFailed'),
+    save: t('save'),
+    saving: t('saving'),
+  };
+}
+
+/** The attribute object that scopes the card's stylesheet. */
+const SCOPED = { [SCOPE]: '' } as Record<string, string>;
+
+/** Render the card's own stylesheet once, inside the scoped wrapper. */
+function Scoped(props: { children: ReactNode }): ReactElement {
+  return (
+    <div {...SCOPED}>
+      <style>{STYLES}</style>
+      {props.children}
+    </div>
+  );
 }
 
 /**
- * Render the settings card.
- * @param props - the translator, the context, and the optional form handle.
- * @returns the card.
+ * A settings row: the label beside the control, the hint on its own line under
+ * it, and the native override controls at the end of the control line.
+ * @param props - the row's identity, its copy, its override state, and the control itself.
+ * @returns the row.
  */
-function Panel({ t, ctx, form }: PanelProps): ReactElement {
-  const [catalog, setCatalog] = useState<Catalog | null>(null);
-  const [catalogError, setCatalogError] = useState<string | null>(null);
-  const [catalogAttempt, setCatalogAttempt] = useState(0);
-  const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
-
-  const snapshot = useSyncExternalStore(
-    (listener) => (form === undefined ? () => {} : form.subscribe(listener)),
-    () => (form === undefined ? EMPTY_SNAPSHOT : form.getSnapshot()),
-  );
-
-  useEffect(() => {
-    let alive = true;
-    const remote = remoteSession(ctx);
-    if (remote === undefined) {
-      setCatalogError(t('noCatalog'));
-      return () => {
-        alive = false;
-      };
-    }
-    remote.modelCatalog().then(
-      (result) => {
-        if (!alive) return;
-        if (result !== null && typeof result === 'object' && result.ok && result.value !== undefined) {
-          setCatalog(result.value);
-        } else {
-          setCatalogError(result?.error?.message ?? t('noCatalog'));
-        }
-      },
-      (error: unknown) => {
-        if (alive) setCatalogError(error instanceof Error ? error.message : String(error));
-      },
-    );
-    return () => {
-      alive = false;
-    };
-  }, [catalogAttempt]);
-
-  if (form === undefined) return <p style={style.note}>{t('unavailable')}</p>;
-  if (snapshot.status === 'loading') return <p style={style.note}>{t('loading')}</p>;
-  if (snapshot.status === 'unavailable') return <p style={style.note}>{t('unavailable')}</p>;
-
-  const value = snapshot.value ?? {};
-  const writable = snapshot.writable !== false;
-  const disabled = !writable || busy;
-  const groups = catalog?.groups ?? [];
-
-  const retryCatalog = (): void => {
-    setCatalogError(null);
-    setCatalogAttempt((attempt) => attempt + 1);
-  };
-
-  const commit = async (field: string, next: unknown): Promise<boolean> => {
-    if (form === undefined) return false;
-    setBusy(true);
-    setFailure(null);
-    try {
-      const accepted = await form.set(field, next);
-      if (accepted !== true) {
-        setFailure(t('saveFailed'));
-        return false;
-      }
-      return true;
-    } catch (error) {
-      setFailure(error instanceof Error ? error.message : String(error));
-      return false;
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const provider = typeof value.provider === 'string' ? value.provider : '';
-  const model = typeof value.model === 'string' ? value.model : '';
-  const group = groups.find((candidate) => candidate.id === provider);
-  const selectedModel = group?.models.find((candidate) => candidate.id === model);
-  const efforts = selectedModel?.reasoning?.efforts ?? [];
-  const effort = typeof value.reasoningEffort === 'string' ? value.reasoningEffort : '';
-
+function ControlField(props: {
+  id: string;
+  label: string;
+  hint?: string;
+  state: FieldState;
+  disabled: boolean;
+  t: Translate;
+  onReset: () => void;
+  children: (describedBy: string | undefined) => ReactNode;
+}): ReactElement {
+  const describedBy = props.hint === undefined ? undefined : `${props.id}-message`;
   return (
-    <div style={style.root}>
-      <h4 style={style.title}>{t('title')}</h4>
-      <p style={style.intro}>{t('intro')}</p>
-      {writable ? null : <p style={style.note}>{t('writableHint')}</p>}
-
-      <Row label={t('enabled')} hint={t('enabledHint')}>
-        <label style={style.check}>
-          <input
-            type="checkbox"
-            checked={value.enabled !== false}
-            disabled={disabled}
-            onChange={(event) => void commit('enabled', event.target.checked)}
-          />
-          <span>{t('enabled')}</span>
-        </label>
-      </Row>
-
-      {catalogError === null ? null : (
-        <div style={style.notice}>
-          <p style={style.note}>{catalogError}</p>
-          <button type="button" style={style.link} onClick={retryCatalog}>
-            {t('reloadCatalog')}
-          </button>
-        </div>
-      )}
-
-      <div style={style.group}>
-        <h5 style={style.groupTitle}>{t('reviewer')}</h5>
-        <Row label={t('provider')}>
-          {catalog === null ? (
-            <TextInput
-              value={provider}
-              placeholder={t('providerPlaceholder')}
-              disabled={disabled}
-              onCommit={(next) => commit('provider', next)}
-            />
-          ) : (
-            <select
-              style={style.field}
-              value={provider}
-              disabled={disabled}
-              aria-label={t('provider')}
-              onChange={(event) => {
-                const next = event.target.value;
-                void commit('provider', next).then((accepted) => {
-                  if (!accepted) return;
-                  const nextGroup = groups.find((candidate) => candidate.id === next);
-                  if (next !== '' && !(nextGroup?.models.some((candidate) => candidate.id === model) ?? false)) {
-                    void commit('model', '');
-                  }
-                });
-              }}
-            >
-              <option value="">{t('followMain')}</option>
-              {groups.map((candidate) => (
-                <option key={candidate.id} value={candidate.id}>
-                  {candidate.name || candidate.id}
-                </option>
-              ))}
-              {provider !== '' && group === undefined ? <option value={provider}>{provider}</option> : null}
-            </select>
-          )}
-        </Row>
-
-        <Row label={t('model')}>
-          {catalog === null ? (
-            <TextInput
-              value={model}
-              placeholder={t('modelPlaceholder')}
-              disabled={disabled || provider === ''}
-              onCommit={(next) => commit('model', next)}
-            />
-          ) : (
-            <select
-              style={style.field}
-              value={provider === '' ? '' : model}
-              disabled={disabled || provider === ''}
-              aria-label={t('model')}
-              onChange={(event) => void commit('model', event.target.value)}
-            >
-              <option value="">{t('followMain')}</option>
-              {(group?.models ?? []).map((candidate) => (
-                <option key={candidate.id} value={candidate.id}>
-                  {candidate.name || candidate.id}
-                </option>
-              ))}
-              {model !== '' && selectedModel === undefined ? <option value={model}>{model}</option> : null}
-            </select>
-          )}
-        </Row>
-
-        {efforts.length === 0 ? null : (
-          <Row label={t('effort')}>
-            <select
-              style={style.field}
-              value={effort}
-              disabled={disabled}
-              aria-label={t('effort')}
-              onChange={(event) => void commit('reasoningEffort', event.target.value)}
-            >
-              <option value="">{t('effortDefault')}</option>
-              {efforts.map((candidate) => (
-                <option key={candidate.id} value={candidate.id}>
-                  {candidate.name || candidate.id}
-                </option>
-              ))}
-            </select>
-          </Row>
+    <div className="ar-field">
+      <label className="ar-label" htmlFor={props.id}>{props.label}</label>
+      <div className="ar-control">
+        {props.children(describedBy)}
+        {props.state.overridden
+          ? (
+            <span className="ar-badges">
+              <Tag tone="neutral">{props.t('overridden')}</Tag>
+              <button type="button" className="ar-reset" disabled={props.disabled} onClick={props.onReset}>
+                {props.t('reset')}
+              </button>
+            </span>
+          )
+          : null}
+      </div>
+      {describedBy === undefined
+        ? null
+        : (
+          <p className="ar-hint" id={describedBy}>{props.hint}</p>
         )}
-      </div>
-
-      <div style={style.group}>
-        <h5 style={style.groupTitle}>{t('repair')}</h5>
-        <Row label={t('repair')} hint={t('repairHint')}>
-          <label style={style.check}>
-            <input
-              type="checkbox"
-              checked={value.repair !== false}
-              disabled={disabled}
-              onChange={(event) => void commit('repair', event.target.checked)}
-            />
-            <span>{t('repair')}</span>
-          </label>
-        </Row>
-        <Row label={t('hint')} hint={t('hintHint')}>
-          <label style={style.check}>
-            <input
-              type="checkbox"
-              checked={value.hint !== false}
-              disabled={disabled}
-              onChange={(event) => void commit('hint', event.target.checked)}
-            />
-            <span>{t('hint')}</span>
-          </label>
-        </Row>
-        <Row label={t('retry')} hint={t('retryHint')}>
-          <select
-            style={style.field}
-            value={String(typeof value.retry === 'number' ? value.retry : 1)}
-            disabled={disabled}
-            aria-label={t('retry')}
-            onChange={(event) => void commit('retry', Number(event.target.value))}
-          >
-            <option value="0">{t('retryNone')}</option>
-            <option value="1">{t('retryOnce')}</option>
-            <option value="2">{t('retryTwice')}</option>
-          </select>
-        </Row>
-        <Row label={t('fallback')} hint={t('fallbackHint')}>
-          <select
-            style={style.field}
-            value={value.fallback === 'fail' ? 'fail' : 'deny'}
-            disabled={disabled}
-            aria-label={t('fallback')}
-            onChange={(event) => void commit('fallback', event.target.value)}
-          >
-            <option value="deny">{t('fallbackDeny')}</option>
-            <option value="fail">{t('fallbackFail')}</option>
-          </select>
-        </Row>
-      </div>
-
-      <div style={style.group}>
-        <h5 style={style.groupTitle}>{t('reason')}</h5>
-        <Row label={t('askReason')} hint={t('askReasonHint')}>
-          <label style={style.check}>
-            <input
-              type="checkbox"
-              checked={value.askReason !== false}
-              disabled={disabled}
-              onChange={(event) => void commit('askReason', event.target.checked)}
-            />
-            <span>{t('askReason')}</span>
-          </label>
-        </Row>
-      </div>
-
-      {failure === null ? null : (
-        <p style={style.error} role="alert">
-          {failure}
-        </p>
-      )}
     </div>
   );
 }
 
-const EMPTY_SNAPSHOT: FormSnapshot = { status: 'unavailable' };
+/**
+ * A switch row: the copy on the left, the override controls and the switch on
+ * the right.
+ * @param props - the row's copy, its field state, its reset, and what a toggle asks for.
+ * @returns the row.
+ */
+function SwitchRow(props: {
+  label: string;
+  hint: string;
+  checked: boolean;
+  state: FieldState;
+  disabled: boolean;
+  t: Translate;
+  onChange: (next: boolean) => void;
+  onReset: () => void;
+}): ReactElement {
+  return (
+    <div className="ar-row">
+      <div className="ar-text">
+        <span className="ar-title">{props.label}</span>
+        <p className="ar-desc">{props.hint}</p>
+      </div>
+      {props.state.overridden
+        ? (
+          <span className="ar-badges">
+            <Tag tone="neutral">{props.t('overridden')}</Tag>
+            <button type="button" className="ar-reset" disabled={props.disabled} onClick={props.onReset}>
+              {props.t('reset')}
+            </button>
+          </span>
+        )
+        : null}
+      <Switch
+        checked={props.checked}
+        label={props.label}
+        disabled={props.disabled}
+        onChange={props.onChange}
+      />
+    </div>
+  );
+}
+
+/**
+ * Render the settings page.
+ * @param props - the translator, the staged form, and the catalog read.
+ * @returns the page's form.
+ */
+function Panel({ t, form, loadCatalog }: PanelProps): ReactElement {
+  const state = useSyncExternalStore(form.subscribe, form.getSnapshot);
+  const [catalog, setCatalog] = useState<Catalog | null>(null);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const sectionModelId = useId();
+  const sectionRepairId = useId();
+  const sectionReasonId = useId();
+  const translate = useRef(t);
+  translate.current = t;
+
+  useEffect(() => {
+    let alive = true;
+    const read = async (): Promise<void> => {
+      const result = await loadCatalog();
+      if (!alive) return;
+      if (result === undefined) {
+        setCatalogError(translate.current('noCatalog'));
+        return;
+      }
+      if (result.ok && result.value !== undefined) {
+        setCatalogError(null);
+        setCatalog(result.value);
+        return;
+      }
+      setCatalogError(result.error?.message ?? translate.current('noCatalog'));
+    };
+    read().catch((error: unknown) => {
+      if (alive) setCatalogError(error instanceof Error ? error.message : String(error));
+    });
+    return () => {
+      alive = false;
+    };
+  }, [attempt, loadCatalog]);
+
+  const disabled = !state.writable || state.saving;
+  const groups = catalog?.groups ?? [];
+  // The controls show the value the save writes: drafts are trimmed the same way
+  // `plan()` trims them, so a typed space cannot make a served model look
+  // unknown at compare time.
+  const provider = state.provider.text.trim();
+  const model = state.model.text.trim();
+  const effortText = state.reasoningEffort.text.trim();
+  const group = groups.find((candidate) => candidate.id === provider);
+  const selectedModel = group?.models.find((candidate) => candidate.id === model);
+  const efforts = selectedModel?.reasoning?.efforts ?? [];
+  const catalogUnavailable = catalog === null;
+  /**
+   * Stage the clears a route change implies: a model the provider does not
+   * serve falls back to the main model, and an effort the chosen model does
+   * not offer falls back to the model default. Compatible selections stay.
+   * @param providerAfter - provider the route now names.
+   * @param modelAfter - model the route now names.
+   */
+  const settleRoute = (providerAfter: string, modelAfter: string): void => {
+    const providerId = providerAfter.trim();
+    const modelId = modelAfter.trim();
+    if (providerId === '' || catalogUnavailable) return;
+    const models = groups.find((candidate) => candidate.id === providerId)?.models ?? [];
+    if (modelId !== '' && !models.some((candidate) => candidate.id === modelId)) {
+      form.edit('model', '');
+      if (form.getSnapshot().reasoningEffort.text.trim() !== '') form.edit('reasoningEffort', '');
+      return;
+    }
+    if (modelId === '') return;
+    const offered = models.find((candidate) => candidate.id === modelId)?.reasoning?.efforts ?? [];
+    const effort = form.getSnapshot().reasoningEffort.text.trim();
+    if (effort !== '' && !offered.some((candidate) => candidate.id === effort)) {
+      form.edit('reasoningEffort', '');
+    }
+  };
+
+  const chooseProvider = (next: string): void => {
+    form.edit('provider', next);
+    settleRoute(next, form.getSnapshot().model.text);
+  };
+
+  const resetProvider = (): void => {
+    form.resetField('provider');
+    const after = form.getSnapshot();
+    settleRoute(after.provider.text, after.model.text);
+  };
+
+  const chooseModel = (next: string): void => {
+    form.edit('model', next);
+    settleRoute(form.getSnapshot().provider.text, next);
+  };
+
+  const resetModel = (): void => {
+    form.resetField('model');
+    const after = form.getSnapshot();
+    settleRoute(after.provider.text, after.model.text);
+  };
+
+  // A save re-runs the route check against the values the Host holds now, so a
+  // concurrent write cannot leave the staged provider with a model it cannot
+  // serve. The closure is refreshed after every render to read the current
+  // catalog.
+  useEffect(() => {
+    form.beforeSave = () => {
+      const current = form.getSnapshot();
+      settleRoute(current.provider.text, current.model.text);
+    };
+    return () => { form.beforeSave = undefined; };
+  });
+
+  const providerField = (
+    <ControlField
+      id="plugin-config-auto-review-provider" label={t('provider')} hint={t('providerHint')} state={state.provider}
+      disabled={disabled} t={t} onReset={resetProvider}
+    >
+      {describedBy => (catalogUnavailable
+        ? (
+          <input
+            id="plugin-config-auto-review-provider" className="ar-input" type="text"
+            value={state.provider.text} placeholder={t('providerPlaceholder')} disabled={disabled}
+            aria-describedby={describedBy}
+            onChange={(event) => { form.edit('provider', event.target.value); }}
+          />
+        )
+        : (
+          <select
+            id="plugin-config-auto-review-provider" className="ar-select" value={provider} disabled={disabled}
+            aria-describedby={describedBy}
+            onChange={(event) => { chooseProvider(event.target.value); }}
+          >
+            <option value="">{t('followMain')}</option>
+            {groups.map(candidate => (
+              <option key={candidate.id} value={candidate.id}>{candidate.name || candidate.id}</option>
+            ))}
+            {provider !== '' && group === undefined ? <option value={provider}>{provider}</option> : null}
+          </select>
+        ))}
+    </ControlField>
+  );
+
+  const modelField = (
+    <ControlField
+      id="plugin-config-auto-review-model" label={t('model')} hint={t('modelHint')} state={state.model}
+      disabled={disabled} t={t} onReset={resetModel}
+    >
+      {describedBy => (catalogUnavailable
+        ? (
+          <input
+            id="plugin-config-auto-review-model" className="ar-input" type="text"
+            value={state.model.text} placeholder={t('modelPlaceholder')}
+            disabled={disabled || provider === ''} aria-describedby={describedBy}
+            onChange={(event) => { chooseModel(event.target.value); }}
+          />
+        )
+        : (
+          <select
+            id="plugin-config-auto-review-model" className="ar-select" value={model}
+            disabled={disabled || provider === ''} aria-describedby={describedBy}
+            onChange={(event) => { chooseModel(event.target.value); }}
+          >
+            <option value="">{t('followMain')}</option>
+            {(group?.models ?? []).map(candidate => (
+              <option key={candidate.id} value={candidate.id}>{candidate.name || candidate.id}</option>
+            ))}
+            {model !== '' && selectedModel === undefined ? <option value={model}>{model}</option> : null}
+          </select>
+        ))}
+    </ControlField>
+  );
+
+  return (
+    <Scoped>
+      <SettingsForm labels={formLabels(t)} state={state} onSave={() => { void form.save(); }} onDiscard={() => { form.discard(); }}>
+        <section className="ar-section">
+          <SwitchRow
+            label={t('enabled')} hint={t('enabledHint')} checked={state.enabled.text !== 'false'}
+            state={state.enabled} disabled={disabled} t={t}
+            onChange={(next) => { form.edit('enabled', next ? 'true' : 'false'); }}
+            onReset={() => { form.resetField('enabled'); }}
+          />
+        </section>
+        <section className="ar-section" aria-labelledby={sectionModelId}>
+          <h4 className="ar-section-title" id={sectionModelId}>{t('sectionModel')}</h4>
+          {catalogError === null ? null : (
+            <p className="ar-notice" role="status">
+              <span>{catalogError}</span>
+              <Button variant="outline" size="sm" onClick={() => { setAttempt((value) => value + 1); }}>
+                {t('reloadCatalog')}
+              </Button>
+            </p>
+          )}
+          {providerField}
+          {modelField}
+          {efforts.length === 0 ? null : (
+            <ControlField
+              id="plugin-config-auto-review-effort" label={t('effort')} hint={t('effortHint')} state={state.reasoningEffort}
+              disabled={disabled} t={t} onReset={() => { form.resetField('reasoningEffort'); }}
+            >
+              {describedBy => (
+                <select
+                  id="plugin-config-auto-review-effort" className="ar-select" value={effortText}
+                  disabled={disabled} aria-describedby={describedBy}
+                  onChange={(event) => { form.edit('reasoningEffort', event.target.value); }}
+                >
+                  <option value="">{t('effortDefault')}</option>
+                  {efforts.map(candidate => (
+                    <option key={candidate.id} value={candidate.id}>{candidate.name || candidate.id}</option>
+                  ))}
+                </select>
+              )}
+            </ControlField>
+          )}
+        </section>
+
+        <section className="ar-section" aria-labelledby={sectionRepairId}>
+          <h4 className="ar-section-title" id={sectionRepairId}>{t('sectionRepair')}</h4>
+          <SwitchRow
+            label={t('repair')} hint={t('repairHint')} checked={state.repair.text !== 'false'}
+            state={state.repair} disabled={disabled} t={t}
+            onChange={(next) => { form.edit('repair', next ? 'true' : 'false'); }}
+            onReset={() => { form.resetField('repair'); }}
+          />
+          <SwitchRow
+            label={t('hint')} hint={t('hintHint')} checked={state.hint.text !== 'false'}
+            state={state.hint} disabled={disabled} t={t}
+            onChange={(next) => { form.edit('hint', next ? 'true' : 'false'); }}
+            onReset={() => { form.resetField('hint'); }}
+          />
+          <ControlField
+            id="plugin-config-auto-review-retry" label={t('retry')} hint={t('retryHint')} state={state.retry}
+            disabled={disabled} t={t} onReset={() => { form.resetField('retry'); }}
+          >
+            {describedBy => (
+              <select
+                id="plugin-config-auto-review-retry" className="ar-select" value={state.retry.text} disabled={disabled}
+                aria-describedby={describedBy}
+                onChange={(event) => { form.edit('retry', event.target.value); }}
+              >
+                <option value="0">{t('retryNone')}</option>
+                <option value="1">{t('retryOnce')}</option>
+                <option value="2">{t('retryTwice')}</option>
+                {RETRY_CHOICES.includes(state.retry.text)
+                  ? null
+                  : <option value={state.retry.text} disabled>{state.retry.text}</option>}
+              </select>
+            )}
+          </ControlField>
+          <ControlField
+            id="plugin-config-auto-review-fallback" label={t('fallback')} hint={t('fallbackHint')} state={state.fallback}
+            disabled={disabled} t={t} onReset={() => { form.resetField('fallback'); }}
+          >
+            {describedBy => (
+              <select
+                id="plugin-config-auto-review-fallback" className="ar-select" value={state.fallback.text}
+                disabled={disabled} aria-describedby={describedBy}
+                onChange={(event) => { form.edit('fallback', event.target.value); }}
+              >
+                <option value="deny">{t('fallbackDeny')}</option>
+                <option value="fail">{t('fallbackFail')}</option>
+              </select>
+            )}
+          </ControlField>
+        </section>
+
+        <section className="ar-section" aria-labelledby={sectionReasonId}>
+          <h4 className="ar-section-title" id={sectionReasonId}>{t('sectionReason')}</h4>
+          <SwitchRow
+            label={t('askReason')} hint={t('askReasonHint')} checked={state.askReason.text !== 'false'}
+            state={state.askReason} disabled={disabled} t={t}
+            onChange={(next) => { form.edit('askReason', next ? 'true' : 'false'); }}
+            onReset={() => { form.resetField('askReason'); }}
+          />
+        </section>
+
+      </SettingsForm>
+    </Scoped>
+  );
+}
+
+/** The state a card without a served namespace shows: the native form's own unavailable line. */
+function Unavailable({ t }: { t: Translate }): ReactElement {
+  return (
+    <Scoped>
+      <SettingsForm
+        labels={formLabels(t)}
+        state={{ available: false, writable: false, dirty: false, invalid: false, saving: false, failed: false }}
+        onSave={() => {}}
+        onDiscard={() => {}}
+      >
+        {null}
+      </SettingsForm>
+    </Scoped>
+  );
+}
 
 /** Resolve the injected `remote.session` gateway. */
 function remoteSession(ctx: ClientContext): RemoteSession | undefined {
@@ -517,42 +596,11 @@ function remoteSession(ctx: ClientContext): RemoteSession | undefined {
   return typeof session?.modelCatalog === 'function' ? session : undefined;
 }
 
-/** A text field that commits on blur or Enter, not on every keystroke. */
-function TextInput(props: {
-  value: string;
-  placeholder: string;
-  disabled: boolean;
-  onCommit: (value: string) => void;
-}): ReactElement {
-  const [draft, setDraft] = useState(props.value);
-  useEffect(() => setDraft(props.value), [props.value]);
-  const commit = (): void => {
-    if (draft !== props.value) props.onCommit(draft);
-  };
-  return (
-    <input
-      style={style.field}
-      type="text"
-      value={draft}
-      placeholder={props.placeholder}
-      disabled={props.disabled}
-      onChange={(event) => setDraft(event.target.value)}
-      onBlur={commit}
-      onKeyDown={(event) => {
-        if (event.key === 'Enter') {
-          event.preventDefault();
-          commit();
-        }
-      }}
-    />
-  );
-}
-
 /** Register the card when the plugin loads. */
 export const inject = ['slots', 'locale', 'configForms', 'remote.session'] as const;
 
 /**
- * Install the settings card.
+ * Install the settings page.
  * @param ctx - the Client plugin context.
  */
 export function apply(ctx: ClientContext): void {
@@ -567,25 +615,35 @@ export function apply(ctx: ClientContext): void {
   }, 'auto-review-model-select: locale dictionary');
 
   const fallback = ctx.locale.bind(NS);
-  let cached: FormHandle | undefined;
+  let cached: ReviewSettingsForm | undefined;
+
+  // The staged form outlives a visit to the page, so its subscription is
+  // released with the plugin rather than with the card.
+  ctx.effect(() => () => { cached?.dispose(); }, 'auto-review-model-select: settings form');
 
   /** Resolve the entry's form once the settings service and namespace exist. */
-  const form = (): FormHandle | undefined => {
+  const settings = (): ReviewSettingsForm | undefined => {
     if (cached !== undefined) return cached;
-    const service = ctx.get('configForms') as { get?: (id: string) => FormHandle } | undefined;
+    const service = ctx.get('configForms') as { get?: (id: string) => unknown } | undefined;
     if (typeof service?.get !== 'function') return undefined;
-    cached = service.get(NS);
+    // `ConfigForms.get` creates a controller for any entry id, so it neither
+    // throws nor returns undefined; only the service's absence is checked.
+    cached = new ReviewSettingsForm(service.get(NS) as ConstructorParameters<typeof ReviewSettingsForm>[0]);
     return cached;
   };
 
-  const Card = (props: { t?: (key: string) => string }): ReactElement => (
-    <Panel t={props.t ?? fallback} ctx={ctx} form={form()} />
-  );
+  /** Read the model catalog through the page's session gateway. */
+  const loadCatalog = async (): Promise<CatalogResult | undefined> => remoteSession(ctx)?.modelCatalog();
 
-  ctx.slots.inject('plugins.bundle.config', () =>
-    ctx.slots.register(
-      { name: 'plugins.bundle.config', key: NS, locale: NS },
-      Card,
-    ),
-  );
+  const Card = (props: { t?: Translate }): ReactElement => {
+    const t = props.t ?? fallback;
+    const form = settings();
+    if (form === undefined) return <Unavailable t={t} />;
+    return <Panel t={t} form={form} loadCatalog={loadCatalog} />;
+  };
+
+  ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register(
+    { name: 'plugins.bundle.config', key: NS, locale: NS },
+    Card,
+  ));
 }
