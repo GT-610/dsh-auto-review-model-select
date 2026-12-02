@@ -460,6 +460,12 @@ const DICTS = {
 		reloadCatalog: "重新读取模型目录"
 	}
 };
+/** The retry counts the picker offers, as the draft text it renders. */
+const RETRY_CHOICES = [
+	"0",
+	"1",
+	"2"
+];
 /** The frame's copy, from the card's own dictionary. */
 function formLabels(t) {
 	return {
@@ -590,10 +596,25 @@ function Panel({ t, form, loadCatalog }) {
 	const selectedModel = group?.models.find((candidate) => candidate.id === model);
 	const efforts = selectedModel?.reasoning?.efforts ?? [];
 	const catalogUnavailable = catalog === null;
+	/**
+	* Clear a staged effort the chosen model does not offer: an effort belongs to
+	* a model, and keeping a stale one would send the reviewer a level its route
+	* never declared.
+	* @param providerId - the provider the model was chosen under.
+	* @param modelId - the model now selected.
+	*/
+	const clearUnservedEffort = (providerId, modelId) => {
+		const choice = state.reasoningEffort.text;
+		if (choice === "") return;
+		if (!((groups.find((candidate) => candidate.id === providerId)?.models ?? []).find((candidate) => candidate.id === modelId)?.reasoning?.efforts ?? []).some((effort) => effort.id === choice)) form.edit("reasoningEffort", "");
+	};
 	const chooseProvider = (next) => {
 		form.edit("provider", next);
 		if (next === "" || catalogUnavailable) return;
-		if (!(groups.find((candidate) => candidate.id === next)?.models.some((candidate) => candidate.id === model) ?? false) && model !== "") form.edit("model", "");
+		if (!(groups.find((candidate) => candidate.id === next)?.models.some((candidate) => candidate.id === model) ?? false) && model !== "") {
+			form.edit("model", "");
+			if (state.reasoningEffort.text !== "") form.edit("reasoningEffort", "");
+		}
 	};
 	const providerField = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ControlField, {
 		id: "plugin-config-auto-review-provider",
@@ -660,7 +681,9 @@ function Panel({ t, form, loadCatalog }) {
 			disabled: disabled || provider === "",
 			"aria-describedby": describedBy,
 			onChange: (event) => {
-				form.edit("model", event.target.value);
+				const next = event.target.value;
+				form.edit("model", next);
+				if (next !== "") clearUnservedEffort(provider, next);
 			}
 		}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("select", {
 			id: "plugin-config-auto-review-model",
@@ -669,7 +692,9 @@ function Panel({ t, form, loadCatalog }) {
 			disabled: disabled || provider === "",
 			"aria-describedby": describedBy,
 			onChange: (event) => {
-				form.edit("model", event.target.value);
+				const next = event.target.value;
+				form.edit("model", next);
+				if (next !== "") clearUnservedEffort(provider, next);
 			},
 			children: [
 				/* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
@@ -820,6 +845,11 @@ function Panel({ t, form, loadCatalog }) {
 								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
 									value: "2",
 									children: t("retryTwice")
+								}),
+								RETRY_CHOICES.includes(state.retry.text) ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
+									value: state.retry.text,
+									disabled: true,
+									children: state.retry.text
 								})
 							]
 						})

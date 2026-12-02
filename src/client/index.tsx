@@ -172,6 +172,9 @@ interface ClientContext {
   };
 }
 
+/** The retry counts the picker offers, as the draft text it renders. */
+const RETRY_CHOICES = ['0', '1', '2'];
+
 /** A translate reader for the card. */
 type Translate = (key: string) => string;
 
@@ -325,11 +328,30 @@ function Panel({ t, form, loadCatalog }: PanelProps): ReactElement {
   const selectedModel = group?.models.find((candidate) => candidate.id === model);
   const efforts = selectedModel?.reasoning?.efforts ?? [];
   const catalogUnavailable = catalog === null;
+  /**
+   * Clear a staged effort the chosen model does not offer: an effort belongs to
+   * a model, and keeping a stale one would send the reviewer a level its route
+   * never declared.
+   * @param providerId - the provider the model was chosen under.
+   * @param modelId - the model now selected.
+   */
+  const clearUnservedEffort = (providerId: string, modelId: string): void => {
+    const choice = state.reasoningEffort.text;
+    if (choice === '') return;
+    const models = groups.find((candidate) => candidate.id === providerId)?.models ?? [];
+    const offered = models.find((candidate) => candidate.id === modelId)?.reasoning?.efforts ?? [];
+    if (!offered.some((effort) => effort.id === choice)) form.edit('reasoningEffort', '');
+  };
+
   const chooseProvider = (next: string): void => {
     form.edit('provider', next);
     if (next === '' || catalogUnavailable) return;
     const served = groups.find((candidate) => candidate.id === next)?.models.some((candidate) => candidate.id === model) ?? false;
-    if (!served && model !== '') form.edit('model', '');
+    if (!served && model !== '') {
+      form.edit('model', '');
+      // The effort belonged to the model this provider change just dropped.
+      if (state.reasoningEffort.text !== '') form.edit('reasoningEffort', '');
+    }
   };
 
   const providerField = (
@@ -373,14 +395,22 @@ function Panel({ t, form, loadCatalog }: PanelProps): ReactElement {
             id="plugin-config-auto-review-model" className="ar-input" type="text"
             value={state.model.text} placeholder={t('modelPlaceholder')}
             disabled={disabled || provider === ''} aria-describedby={describedBy}
-            onChange={(event) => { form.edit('model', event.target.value); }}
+            onChange={(event) => {
+              const next = event.target.value;
+              form.edit('model', next);
+              if (next !== '') clearUnservedEffort(provider, next);
+            }}
           />
         )
         : (
           <select
             id="plugin-config-auto-review-model" className="ar-select" value={model}
             disabled={disabled || provider === ''} aria-describedby={describedBy}
-            onChange={(event) => { form.edit('model', event.target.value); }}
+            onChange={(event) => {
+              const next = event.target.value;
+              form.edit('model', next);
+              if (next !== '') clearUnservedEffort(provider, next);
+            }}
           >
             <option value="">{t('followMain')}</option>
             {(group?.models ?? []).map(candidate => (
@@ -457,6 +487,9 @@ function Panel({ t, form, loadCatalog }: PanelProps): ReactElement {
                 <option value="0">{t('retryNone')}</option>
                 <option value="1">{t('retryOnce')}</option>
                 <option value="2">{t('retryTwice')}</option>
+                {RETRY_CHOICES.includes(state.retry.text)
+                  ? null
+                  : <option value={state.retry.text} disabled>{state.retry.text}</option>}
               </select>
             )}
           </ControlField>
