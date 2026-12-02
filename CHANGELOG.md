@@ -8,6 +8,32 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 _Nothing yet._
 
+## [0.3.0] - 2026-12-02
+
+### Changed
+
+- The settings card is now DSH's native Plugins form. It renders through the
+  shell's own `@deepseek-ai/dsh-client-ui-primitives` — `SettingsForm` for the
+  frame, the read-only notice and the save, `Switch` for the four toggles, `Tag`
+  and `Button` for the override badges and the catalog reload — and its field
+  rows, dropdowns and text inputs copy the shipped field metrics and tokens
+  (`src/client/styles.ts`). It no longer draws its own title or introduction:
+  the Plugins page already prints the bundle's name and description above the
+  card.
+- The field row puts the label beside its control and the explanation on its
+  own line under it, and entries of one section carry no dividers — only the
+  section spacing — so the page stays compact at a handful of wide controls.
+- Edits are staged and written by one **Save**, as on every shipped settings
+  page, instead of one write per keystroke. Leaving the page drops the drafts.
+  A refused or failed save keeps them and says so beside the control.
+
+### Added
+
+- Fields the user layer carries show the native "customized" tag and a reset,
+  which stages a clear back to the composition layer.
+- The summary view answers with one line, matching what the Plugins page asks a
+  configuration entry for in its list.
+
 ## [0.2.1] - 2026-12-01
 
 ### Fixed
