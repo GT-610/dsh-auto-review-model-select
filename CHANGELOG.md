@@ -38,6 +38,9 @@ _Nothing yet._
 - A save the Host refuses keeps its drafts and re-fences the next attempt at
   the latest revision, so correcting a draft can land instead of every retry
   meeting the same conflict.
+- A save that changes the route re-checks it against the configuration the Host
+  holds now, so a concurrent change to the model cannot be written alongside a
+  staged provider that does not serve it.
 - A `retry` value written outside 0–2 in `cordis.patch.yml` now shows in the
   picker as a disabled entry instead of leaving the control blank.
 

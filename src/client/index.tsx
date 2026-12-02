@@ -387,6 +387,18 @@ function Panel({ t, form, loadCatalog }: PanelProps): ReactElement {
     settleRoute(after.provider.text, after.model.text);
   };
 
+  // A save re-runs the route check against the values the Host holds now, so a
+  // concurrent write cannot leave the staged provider with a model it cannot
+  // serve. The closure is refreshed after every render to read the current
+  // catalog.
+  useEffect(() => {
+    form.beforeSave = () => {
+      const current = form.getSnapshot();
+      settleRoute(current.provider.text, current.model.text);
+    };
+    return () => { form.beforeSave = undefined; };
+  });
+
   const providerField = (
     <ControlField
       id="plugin-config-auto-review-provider" label={t('provider')} hint={t('providerHint')} state={state.provider}

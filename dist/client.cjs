@@ -82,6 +82,12 @@ const FIELD_ORDER = [
 	"fallback",
 	"askReason"
 ];
+/** Fields a compatibility check can clear; only a save that stages one needs it. */
+const ROUTE_FIELDS = [
+	"provider",
+	"model",
+	"reasoningEffort"
+];
 /** Read one field of the effective section, or the user layer. */
 function read(section, field) {
 	return typeof section === "object" && section !== null ? section[field] : void 0;
@@ -106,6 +112,12 @@ var ReviewSettingsForm = class {
 	saving = false;
 	failed = false;
 	current;
+	/**
+	* Check run before a save plans its writes, so the card can re-apply the
+	* route rules against the configuration the Host holds now — a field another
+	* writer changed between staging and saving must not slip into the mutation.
+	*/
+	beforeSave;
 	/**
 	* @param scope - the configuration form the Host shares for this bundle.
 	*/
@@ -179,12 +191,17 @@ var ReviewSettingsForm = class {
 	* staged against — a stale fence would refuse every retry, so keeping the
 	* drafts would be pointless. Only the fields the reader staged are written,
 	* so a concurrent change to another field is untouched.
+	*
+	* The route check runs again here, against the configuration the Host holds
+	* now: a concurrent write may have made a staged provider and the current
+	* model incompatible since the drafts were staged.
 	* @returns settlement once the write and the recovery read are done.
 	*/
 	async save() {
+		if (this.saving || this.scope.getSnapshot().writable !== true) return;
+		if (ROUTE_FIELDS.some((field) => this.drafts.has(field))) this.beforeSave?.();
 		const ops = this.plan();
-		const snapshot = this.scope.getSnapshot();
-		if (ops === void 0 || ops.length === 0 || this.saving || snapshot.writable !== true) return;
+		if (ops === void 0 || ops.length === 0) return;
 		this.saving = true;
 		this.failed = false;
 		this.publish();
@@ -661,6 +678,15 @@ function Panel({ t, form, loadCatalog }) {
 		const after = form.getSnapshot();
 		settleRoute(after.provider.text, after.model.text);
 	};
+	(0, react.useEffect)(() => {
+		form.beforeSave = () => {
+			const current = form.getSnapshot();
+			settleRoute(current.provider.text, current.model.text);
+		};
+		return () => {
+			form.beforeSave = void 0;
+		};
+	});
 	const providerField = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ControlField, {
 		id: "plugin-config-auto-review-provider",
 		label: t("provider"),

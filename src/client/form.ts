@@ -140,6 +140,9 @@ const FIELD_ORDER: readonly FieldName[] = [
   'enabled', 'provider', 'model', 'reasoningEffort', 'repair', 'hint', 'retry', 'fallback', 'askReason',
 ];
 
+/** Fields a compatibility check can clear; only a save that stages one needs it. */
+const ROUTE_FIELDS: readonly FieldName[] = ['provider', 'model', 'reasoningEffort'];
+
 /** One staged edit. */
 interface Draft {
   readonly text: string;
@@ -172,6 +175,13 @@ export class ReviewSettingsForm {
   private saving = false;
   private failed = false;
   private current: ReviewSettingsSnapshot;
+
+  /**
+   * Check run before a save plans its writes, so the card can re-apply the
+   * route rules against the configuration the Host holds now — a field another
+   * writer changed between staging and saving must not slip into the mutation.
+   */
+  beforeSave: (() => void) | undefined;
 
   /**
    * @param scope - the configuration form the Host shares for this bundle.
@@ -244,12 +254,19 @@ export class ReviewSettingsForm {
    * staged against — a stale fence would refuse every retry, so keeping the
    * drafts would be pointless. Only the fields the reader staged are written,
    * so a concurrent change to another field is untouched.
+   *
+   * The route check runs again here, against the configuration the Host holds
+   * now: a concurrent write may have made a staged provider and the current
+   * model incompatible since the drafts were staged.
    * @returns settlement once the write and the recovery read are done.
    */
   async save(): Promise<void> {
+    if (this.saving || this.scope.getSnapshot().writable !== true) return;
+    // Only a save that changes the route needs the check: saving another field
+    // must not rewrite a pair the reader never touched.
+    if (ROUTE_FIELDS.some(field => this.drafts.has(field))) this.beforeSave?.();
     const ops = this.plan();
-    const snapshot = this.scope.getSnapshot();
-    if (ops === undefined || ops.length === 0 || this.saving || snapshot.writable !== true) return;
+    if (ops === undefined || ops.length === 0) return;
     this.saving = true;
     this.failed = false;
     this.publish();

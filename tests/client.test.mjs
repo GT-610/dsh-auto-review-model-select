@@ -98,7 +98,18 @@ function configForm(options = {}) {
     },
     unsubscribed: false,
   };
-  return { scope, mutates, release: () => { releaseGate?.(); } };
+  return {
+    scope,
+    mutates,
+    /** Apply a write from another client: the model a concurrent writer changes. */
+    update: (field, next) => {
+      state.value[field] = next;
+      state.user[field] = next;
+      state.revision += 1;
+      for (const listener of listeners) listener();
+    },
+    release: () => { releaseGate?.(); },
+  };
 }
 
 /** Build the Client context and record what the plugin does with it. */
@@ -715,4 +726,70 @@ test('runs the route check when the provider is reset', async () => {
     { op: 'unset', path: ['provider'] },
     { op: 'set', path: ['model'], value: '' },
   ]);
+});
+
+test('re-checks the route before a save can write an incompatible pair', async () => {
+  const form = configForm({
+    value: { provider: 'prov-a', model: 'model-x' },
+    user: { provider: 'prov-a', model: 'model-x' },
+  });
+  const plugin = loadPlugin();
+  const tree = await mount(plugin, harness({
+    form,
+    remote: {
+      modelCatalog: async () => ({
+        ok: true,
+        value: {
+          groups: [
+            { id: 'prov-a', name: 'A', models: [{ id: 'model-x', name: 'MX' }, { id: 'model-y', name: 'MY' }] },
+            { id: 'prov-b', name: 'B', models: [{ id: 'model-x', name: 'MX' }] },
+          ],
+        },
+      }),
+    },
+  }));
+
+  // The shared model id survives the provider change on its own.
+  await change(selectById(tree, 'plugin-config-auto-review-provider'), 'prov-b');
+  assert.equal(selectById(tree, 'plugin-config-auto-review-model').props.value, 'model-x');
+
+  // Another client moves the model to one only the old provider serves.
+  await act(async () => {
+    form.update('model', 'model-y');
+    await tick();
+  });
+
+  await click(buttonByText(tree, 't:save'));
+  assert.deepEqual(opsOf(form.mutates[0].ops), [
+    { op: 'set', path: ['provider'], value: 'prov-b' },
+    { op: 'set', path: ['model'], value: '' },
+  ], 'the save drops the model the staged provider cannot serve');
+});
+
+test('leaves an unrelated save out of the route check', async () => {
+  const form = configForm({
+    value: { provider: 'prov-b', model: 'model-y' },
+    user: { provider: 'prov-b', model: 'model-y' },
+  });
+  const plugin = loadPlugin();
+  const tree = await mount(plugin, harness({
+    form,
+    remote: {
+      modelCatalog: async () => ({
+        ok: true,
+        value: {
+          groups: [
+            { id: 'prov-a', name: 'A', models: [{ id: 'model-y', name: 'MY' }] },
+            { id: 'prov-b', name: 'B', models: [{ id: 'model-x', name: 'MX' }] },
+          ],
+        },
+      }),
+    },
+  }));
+
+  // The stored pair is already incompatible; the reader only toggles repair.
+  await click(switchByLabel(tree, 't:repair'));
+  await click(buttonByText(tree, 't:save'));
+
+  assert.deepEqual(opsOf(form.mutates[0].ops), [{ op: 'set', path: ['repair'], value: false }]);
 });
