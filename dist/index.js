@@ -1314,18 +1314,26 @@ const QUOTE_LOCALES = ["zh", "en"];
 * bound: the card shows one paragraph beside the answer, not a page.
 */
 const QUOTED_REASON_MAX_CHARS = REASON_MAX_CHARS;
-/** Read the localized copy the approval card showed, if the asker offered one. */
+/** Read one candidate reason, normalized; blank or control-only text is no reason. */
+function cleanedOf(value) {
+	if (typeof value !== "string") return void 0;
+	const text = clean(value);
+	return text === "" ? void 0 : text;
+}
+/**
+* Read the localized copy the approval card showed, if the asker offered one.
+*
+* Each candidate is cleaned before it is accepted. A whitespace-only or
+* control-only Chinese copy is not a reason, and letting it through would
+* shadow the English copy and the audited sentence behind it.
+*/
 function displayCopyOf(display) {
 	if (display === null || typeof display !== "object") return void 0;
 	const copy = display;
 	for (const locale of QUOTE_LOCALES) {
-		const value = copy[locale];
-		if (typeof value === "string" && value !== "") return value;
+		const value = cleanedOf(copy[locale]);
+		if (value !== void 0) return value;
 	}
-}
-/** Read the audited sentence an asker supplied instead of localized copy. */
-function auditedSentenceOf(reason) {
-	return typeof reason === "string" ? reason : void 0;
 }
 /**
 * Read the reason an approval request carried, in the form its card showed it.
@@ -1337,18 +1345,18 @@ function auditedSentenceOf(reason) {
 * half a card in one language reads worse than a quote that matches the copy
 * around it — and English is the locale every asker provides.
 *
-* A reason is cleaned and bounded like the human's own answer: one paragraph is
-* what the card can show beside the answer field, and a pasted control
-* character is not worth a broken layout.
+* Every candidate is cleaned before the next one is tried, so a blank or
+* control-only copy never wins the fallback; the chosen reason is then bounded
+* like the human's own answer. One paragraph is what the card can show beside
+* the answer field, and a pasted control character is not worth a broken
+* layout.
 *
 * @param request - the approval request the follow-up question is about.
 * @returns the reason to quote, or `undefined` when the asker supplied none.
 */
 function askerReasonOf(request) {
-	const quoted = displayCopyOf(request.displayReason) ?? auditedSentenceOf(request.reason);
-	if (quoted === void 0) return void 0;
-	const text = clean(quoted);
-	return text === "" ? void 0 : clamp(text, QUOTED_REASON_MAX_CHARS);
+	const quoted = displayCopyOf(request.displayReason) ?? cleanedOf(request.reason);
+	return quoted === void 0 ? void 0 : clamp(quoted, QUOTED_REASON_MAX_CHARS);
 }
 /**
 * Read the human's typed reason out of one answer batch.

@@ -150,20 +150,28 @@ const QUOTE_LOCALES = ['zh', 'en'] as const;
  */
 const QUOTED_REASON_MAX_CHARS = REASON_MAX_CHARS;
 
-/** Read the localized copy the approval card showed, if the asker offered one. */
+/** Read one candidate reason, normalized; blank or control-only text is no reason. */
+function cleanedOf(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const text = clean(value);
+  return text === '' ? undefined : text;
+}
+
+/**
+ * Read the localized copy the approval card showed, if the asker offered one.
+ *
+ * Each candidate is cleaned before it is accepted. A whitespace-only or
+ * control-only Chinese copy is not a reason, and letting it through would
+ * shadow the English copy and the audited sentence behind it.
+ */
 function displayCopyOf(display: unknown): string | undefined {
   if (display === null || typeof display !== 'object') return undefined;
   const copy = display as Record<string, unknown>;
   for (const locale of QUOTE_LOCALES) {
-    const value = copy[locale];
-    if (typeof value === 'string' && value !== '') return value;
+    const value = cleanedOf(copy[locale]);
+    if (value !== undefined) return value;
   }
   return undefined;
-}
-
-/** Read the audited sentence an asker supplied instead of localized copy. */
-function auditedSentenceOf(reason: unknown): string | undefined {
-  return typeof reason === 'string' ? reason : undefined;
 }
 
 /**
@@ -176,18 +184,18 @@ function auditedSentenceOf(reason: unknown): string | undefined {
  * half a card in one language reads worse than a quote that matches the copy
  * around it — and English is the locale every asker provides.
  *
- * A reason is cleaned and bounded like the human's own answer: one paragraph is
- * what the card can show beside the answer field, and a pasted control
- * character is not worth a broken layout.
+ * Every candidate is cleaned before the next one is tried, so a blank or
+ * control-only copy never wins the fallback; the chosen reason is then bounded
+ * like the human's own answer. One paragraph is what the card can show beside
+ * the answer field, and a pasted control character is not worth a broken
+ * layout.
  *
  * @param request - the approval request the follow-up question is about.
  * @returns the reason to quote, or `undefined` when the asker supplied none.
  */
 export function askerReasonOf(request: AskReasonFields): string | undefined {
-  const quoted = displayCopyOf(request.displayReason) ?? auditedSentenceOf(request.reason);
-  if (quoted === undefined) return undefined;
-  const text = clean(quoted);
-  return text === '' ? undefined : clamp(text, QUOTED_REASON_MAX_CHARS);
+  const quoted = displayCopyOf(request.displayReason) ?? cleanedOf(request.reason);
+  return quoted === undefined ? undefined : clamp(quoted, QUOTED_REASON_MAX_CHARS);
 }
 
 /**

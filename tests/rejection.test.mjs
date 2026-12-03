@@ -148,7 +148,10 @@ test('asks the plain question when the approval carried no reason', async () => 
   const run = harness();
   apply(run.ctx, {});
   await run.dispatch({}, REJECTED);
-  assert.doesNotMatch(run.questions[0].questions[0].detail, /刚才审批卡上的理由/);
+  assert.equal(
+    run.questions[0].questions[0].detail,
+    '你的理由会进入模型下一步的上下文，而不是让模型猜你的意图。',
+  );
 });
 
 test('an allowed call asks nothing', async () => {

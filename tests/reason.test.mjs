@@ -36,6 +36,14 @@ test('quotes the reason the approval request carried, preferring the card’s co
 test('falls back from a missing locale to English, then to the audited sentence', () => {
   assert.equal(askerReasonOf({ displayReason: { en: 'escalate sandbox: reads ~/.ssh' } }), 'escalate sandbox: reads ~/.ssh');
   assert.equal(askerReasonOf({ displayReason: { zh: '', en: 'english copy' } }), 'english copy');
+  // A blank candidate is cleaned before it is judged, so it cannot shadow the
+  // copy behind it.
+  assert.equal(askerReasonOf({ displayReason: { zh: ' \r\n ', en: 'english copy' } }), 'english copy');
+  assert.equal(
+    askerReasonOf({ displayReason: { zh: '\u0000', en: '  ' }, reason: 'audited sentence' }),
+    'audited sentence',
+  );
+  assert.equal(askerReasonOf({ displayReason: { zh: ' ', en: '' } }), undefined);
   assert.equal(askerReasonOf({ displayReason: 'not a record', reason: 'audited sentence' }), 'audited sentence');
   assert.equal(askerReasonOf({ reason: 'audited sentence' }), 'audited sentence');
   assert.equal(askerReasonOf({}), undefined);
