@@ -6,18 +6,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-### Added
+_Nothing yet._
 
-- The follow-up question asked after a rejection now quotes the reason the
-  approval request carried — a reviewer's denial, a sandbox escalation
-  explanation — above the standing explanation, so a human who just confirmed
-  an automatic decision can reread it instead of retyping it from memory. The
-  quote prefers the copy the approval card showed (`displayReason`, Chinese
-  first because the question copy is Chinese) and falls back to the audited
-  sentence. It is presentation only: it changes no answer and never enters the
-  model-facing notice.
-
-## [0.3.0] - 2026-12-02
+## [0.3.0] - 2026-12-03
 
 ### Changed
 
@@ -57,6 +48,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- The follow-up question asked after a rejection now quotes the reason the
+  approval request carried — a reviewer's denial, a sandbox escalation
+  explanation — above the standing explanation, so a human who just confirmed
+  an automatic decision can reread it instead of retyping it from memory. The
+  quote prefers the copy the approval card showed (`displayReason`, Chinese
+  first because the question copy is Chinese) and falls back to the audited
+  sentence. It is presentation only: it changes no answer and never enters the
+  model-facing notice.
 - Fields the user layer carries show the native "customized" tag and a reset,
   which stages a clear back to the composition layer.
 
