@@ -1221,8 +1221,11 @@ function createReviewStream(upstream, options = {}) {
 * This module builds the pieces that recover the missing sentence: the
 * follow-up question the Host asks a human after a rejection, the reason it
 * reads back out of the answer batch, and the context message it injects into
-* the agent's next step. Everything here is data in, data out — no Cordis, no
-* timers, no model — so the wording and the answer reading are unit-testable.
+* the agent's next step. The question also quotes the reason the approval
+* request itself carried, because the card that showed it is gone by then and a
+* rejection that confirmed an automatic decision should not lose it. Everything
+* here is data in, data out — no Cordis, no timers, no model — so the wording,
+* the quoting, and the answer reading are unit-testable.
 *
 * The module is package-internal: the package exports only `index.ts`, so the
 * symbols here are exported for the unit tests, not for consumers.
@@ -1243,6 +1246,8 @@ const REASON_MAX_CHARS = 1200;
 * and matching the bound here keeps the stored value equal to the rendered one.
 */
 const SUMMARY_MAX_CHARS = 120;
+/** The standing explanation of what the answer does, shown under every question. */
+const REJECTION_DETAIL = "你的理由会进入模型下一步的上下文，而不是让模型猜你的意图。";
 /**
 * Build the question shown right after a tool call is rejected.
 *
@@ -1251,15 +1256,48 @@ const SUMMARY_MAX_CHARS = 120;
 * fails exactly where it matters. One language is honest about that; the text
 * lives in this one place for anyone who needs it in another.
 *
+* When the approval request carried a reason, the card quotes it above the
+* standing explanation: the approval card that showed it has been taken down by
+* now, and a human who just confirmed an automatic denial should be able to
+* reread that reason instead of retyping it from memory.
+*
 * @param toolName - tool whose call was rejected.
+* @param askerReason - reason the approval request carried, if any.
 * @returns the single question the answer batch carries.
 */
-function rejectionQuestion(toolName) {
+function rejectionQuestion(toolName, askerReason) {
 	return {
 		id: REASON_ID,
 		question: `为什么拒绝这次 ${toolName} 调用？（可留空跳过）`,
-		detail: "你的理由会进入模型下一步的上下文，而不是让模型猜你的意图。"
+		detail: rejectionDetail(askerReason)
 	};
+}
+/**
+* Build the supporting copy: the asker's reason quoted above the standing note.
+* @param askerReason - reason the approval request carried, if any.
+* @returns Markdown rendered under the question.
+*/
+function rejectionDetail(askerReason) {
+	if (askerReason === void 0) return REJECTION_DETAIL;
+	return [
+		"这次审批给出的理由：",
+		"",
+		...quoteOf(askerReason),
+		"",
+		REJECTION_DETAIL
+	].join("\n");
+}
+/**
+* Render one reason as a Markdown blockquote, one marker per line.
+*
+* The detail is rendered as Markdown: an unprefixed line would end the quote at
+* the reason's first line break, and a bare empty line would split it in two.
+*
+* @param text - the quoted reason, already cleaned.
+* @returns the blockquote's lines.
+*/
+function quoteOf(text) {
+	return text.split("\n").map((line) => line === "" ? ">" : `> ${line}`);
 }
 /** Cut one reason to the stored bound, keeping the ellipsis inside it. */
 function clamp(text, max) {
@@ -1268,6 +1306,57 @@ function clamp(text, max) {
 /** Normalize free text: one line-break form, no control characters from a paste. */
 function clean(text) {
 	return text.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "").replace(/\r\n?/g, "\n").trim();
+}
+/** Locales the quoted copy prefers, in order: this plugin's own copy is Chinese. */
+const QUOTE_LOCALES = ["zh", "en"];
+/**
+* Longest asker reason quoted above the answer field. It shares the answer's
+* bound: the card shows one paragraph beside the answer, not a page.
+*/
+const QUOTED_REASON_MAX_CHARS = REASON_MAX_CHARS;
+/** Read one candidate reason, normalized; blank or control-only text is no reason. */
+function cleanedOf(value) {
+	if (typeof value !== "string") return void 0;
+	const text = clean(value);
+	return text === "" ? void 0 : text;
+}
+/**
+* Read the localized copy the approval card showed, if the asker offered one.
+*
+* Each candidate is cleaned before it is accepted. A whitespace-only or
+* control-only Chinese copy is not a reason, and letting it through would
+* shadow the English copy and the audited sentence behind it.
+*/
+function displayCopyOf(display) {
+	if (display === null || typeof display !== "object") return void 0;
+	const copy = display;
+	for (const locale of QUOTE_LOCALES) {
+		const value = cleanedOf(copy[locale]);
+		if (value !== void 0) return value;
+	}
+}
+/**
+* Read the reason an approval request carried, in the form its card showed it.
+*
+* The approval card renders `displayReason` when present and `reason` otherwise,
+* so the quote follows the same preference; a request that carried neither is
+* quoted as nothing. The browser resolves the locale and the Host has none, so
+* the Chinese copy is chosen because this plugin's question is Chinese too —
+* half a card in one language reads worse than a quote that matches the copy
+* around it — and English is the locale every asker provides.
+*
+* Every candidate is cleaned before the next one is tried, so a blank or
+* control-only copy never wins the fallback; the chosen reason is then bounded
+* like the human's own answer. One paragraph is what the card can show beside
+* the answer field, and a pasted control character is not worth a broken
+* layout.
+*
+* @param request - the approval request the follow-up question is about.
+* @returns the reason to quote, or `undefined` when the asker supplied none.
+*/
+function askerReasonOf(request) {
+	const quoted = displayCopyOf(request.displayReason) ?? cleanedOf(request.reason);
+	return quoted === void 0 ? void 0 : clamp(quoted, QUOTED_REASON_MAX_CHARS);
 }
 /**
 * Read the human's typed reason out of one answer batch.
@@ -1374,7 +1463,10 @@ function createRejectionMessage(toolName, reason, id) {
 * approval vocabulary is closed, so the reason cannot ride the answer; instead
 * the plugin asks one follow-up question after a rejection and injects the
 * answer into the agent's next step, where the model reads it next to the tool
-* error instead of guessing. See `./reason.ts`.
+* error instead of guessing. The question quotes the reason the approval
+* request itself carried — the card that showed it is down by then — so the
+* human can reread an automatic denial while explaining their own. See
+* `./reason.ts`.
 *
 * Every knob is optional; with no configuration the plugin only repairs output
 * and keeps the main model as the reviewer.
@@ -1489,7 +1581,9 @@ function installReview(ctx, config) {
 * plain rejection would: the feature adds an explanation when one exists and
 * never withholds or reshapes the decision itself. The question has no
 * deadline — a half-typed reason is worth nothing — so a cancelled turn, not
-* the clock, is what closes an unanswered card.
+* the clock, is what closes an unanswered card. When the approval request
+* carried a reason, the question quotes it; the quote is presentation only and
+* never changes the answer or the injected notice.
 *
 * @param ctx - calling plugin context.
 * @param config - the row's configuration.
@@ -1511,10 +1605,11 @@ function installReason(ctx, config) {
 				if (agent.session?.header?.origin === "subagent") return outcome;
 				if (typeof agent.inject !== "function") return outcome;
 				const toolName = typeof request.toolName === "string" && request.toolName !== "" ? request.toolName : "tool";
+				const askerReason = askerReasonOf(request);
 				asking = true;
 				const reason = reasonOf(await scope.userQuestions.ask({
 					agent,
-					questions: [rejectionQuestion(toolName)],
+					questions: [rejectionQuestion(toolName, askerReason)],
 					...request.signal === void 0 ? {} : { signal: request.signal }
 				}));
 				if (reason !== void 0 && request.signal?.aborted !== true) agent.inject?.(createRejectionMessage(toolName, reason, newMessageId()));

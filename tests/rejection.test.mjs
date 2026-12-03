@@ -115,6 +115,45 @@ test('a rejection with a reason injects one notice and keeps the decision', asyn
   assert.match(run.injected[0].content[0].text, /back up the file first/);
 });
 
+test('quotes the approval card’s reason without touching the injected notice', async () => {
+  const run = harness();
+  apply(run.ctx, {});
+  const displayReason = {
+    en: 'Auto review denied this call: writes outside the project',
+    zh: 'Auto review 拒绝了此调用：写到项目之外',
+  };
+  const outcome = await run.dispatch(
+    { reason: 'Auto review denied tool "bash": writes outside the project', displayReason },
+    REJECTED,
+  );
+
+  assert.equal(outcome, REJECTED);
+  const question = run.questions[0].questions[0];
+  assert.match(question.detail, /这次审批给出的理由/);
+  assert.match(question.detail, /写到项目之外/);
+  assert.doesNotMatch(question.detail, /denied tool/, 'the card’s copy is quoted, not the audited sentence');
+  // The quote stays human-facing: the model still reads only the human's reason.
+  assert.equal(run.injected.length, 1);
+  assert.doesNotMatch(run.injected[0].content[0].text, /写到项目之外/);
+});
+
+test('quotes the audited sentence when the card carried no localized copy', async () => {
+  const run = harness();
+  apply(run.ctx, {});
+  await run.dispatch({ reason: 'Auto review could not read a valid decision (timeout).' }, REJECTED);
+  assert.match(run.questions[0].questions[0].detail, /could not read a valid decision/);
+});
+
+test('asks the plain question when the approval carried no reason', async () => {
+  const run = harness();
+  apply(run.ctx, {});
+  await run.dispatch({}, REJECTED);
+  assert.equal(
+    run.questions[0].questions[0].detail,
+    '你的理由会进入模型下一步的上下文，而不是让模型猜你的意图。',
+  );
+});
+
 test('an allowed call asks nothing', async () => {
   const run = harness();
   apply(run.ctx, {});

@@ -402,6 +402,13 @@ interface ApprovalRequestLike {
   agent?: AgentLike;
   /** Withdrawal of the question. */
   signal?: AbortSignal;
+  /** Human-readable reason the asker supplied for this request. */
+  reason?: string;
+  /** Localized presentation of that reason; the approval card prefers it. */
+  displayReason?: Readonly<{
+    en: string;
+    [locale: string]: string;
+  }>;
 }
 /** The `userQuestions` service face this plugin uses. */
 interface UserQuestionsLike {
