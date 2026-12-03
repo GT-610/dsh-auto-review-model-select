@@ -21,7 +21,10 @@
  * approval vocabulary is closed, so the reason cannot ride the answer; instead
  * the plugin asks one follow-up question after a rejection and injects the
  * answer into the agent's next step, where the model reads it next to the tool
- * error instead of guessing. See `./reason.ts`.
+ * error instead of guessing. The question quotes the reason the approval
+ * request itself carried — the card that showed it is down by then — so the
+ * human can reread an automatic denial while explaining their own. See
+ * `./reason.ts`.
  *
  * Every knob is optional; with no configuration the plugin only repairs output
  * and keeps the main model as the reviewer.
@@ -38,7 +41,7 @@ import {
   createReviewStream,
   type Chunk,
 } from './repair.ts';
-import { createRejectionMessage, reasonOf, rejectionQuestion } from './reason.ts';
+import { askerReasonOf, createRejectionMessage, reasonOf, rejectionQuestion } from './reason.ts';
 
 /** Cordis plugin name used by Loader diagnostics. */
 export const name = 'auto-review-model-select';
@@ -96,6 +99,10 @@ export interface ApprovalRequestLike {
   agent?: AgentLike;
   /** Withdrawal of the question. */
   signal?: AbortSignal;
+  /** Human-readable reason the asker supplied for this request. */
+  reason?: string;
+  /** Localized presentation of that reason; the approval card prefers it. */
+  displayReason?: Readonly<{ en: string; [locale: string]: string }>;
 }
 
 /** The `userQuestions` service face this plugin uses. */
@@ -250,7 +257,9 @@ function installReview(ctx: HostContext, config: HostConfig): void {
  * plain rejection would: the feature adds an explanation when one exists and
  * never withholds or reshapes the decision itself. The question has no
  * deadline — a half-typed reason is worth nothing — so a cancelled turn, not
- * the clock, is what closes an unanswered card.
+ * the clock, is what closes an unanswered card. When the approval request
+ * carried a reason, the question quotes it; the quote is presentation only and
+ * never changes the answer or the injected notice.
  *
  * @param ctx - calling plugin context.
  * @param config - the row's configuration.
@@ -283,13 +292,17 @@ function installReason(ctx: HostContext, config: HostConfig): void {
         if (typeof agent.inject !== 'function') return outcome;
 
         const toolName = typeof request.toolName === 'string' && request.toolName !== '' ? request.toolName : 'tool';
+        // The approval card that showed the asker's reason is gone by now; the
+        // question quotes it so a rejection confirming an automatic decision
+        // does not turn into retyping it from memory.
+        const askerReason = askerReasonOf(request);
         asking = true;
         // No deadline: a reason typed halfway is worth nothing, and the human can
         // always skip. The approval's own signal is the only withdrawal, so a
         // cancelled turn closes the card instead of leaving it open.
         const answer = await scope.userQuestions.ask({
           agent,
-          questions: [rejectionQuestion(toolName)],
+          questions: [rejectionQuestion(toolName, askerReason)],
           ...(request.signal === undefined ? {} : { signal: request.signal }),
         });
         const reason = reasonOf(answer);

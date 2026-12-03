@@ -4,6 +4,7 @@ import test from 'node:test';
 import {
   REASON_ID,
   REASON_MAX_CHARS,
+  askerReasonOf,
   createRejectionMessage,
   reasonOf,
   rejectionQuestion,
@@ -17,6 +18,53 @@ test('asks one free-text question naming the rejected tool', () => {
   // One language, deliberately: the Host cannot read the browser's language, so
   // a half-bilingual prompt would only be worse than either single language.
   assert.match(question.detail, /模型/);
+});
+
+test('quotes the reason the approval request carried, preferring the card’s copy', () => {
+  const reason = askerReasonOf({
+    reason: 'Auto review denied tool "bash": writes outside the project',
+    displayReason: {
+      en: 'Auto review denied this call: writes outside the project',
+      zh: 'Auto review 拒绝了此调用：写到项目之外',
+    },
+  });
+  // The card showed the localized copy; the quote follows it rather than the
+  // audited sentence the model and the log see.
+  assert.equal(reason, 'Auto review 拒绝了此调用：写到项目之外');
+});
+
+test('falls back from a missing locale to English, then to the audited sentence', () => {
+  assert.equal(askerReasonOf({ displayReason: { en: 'escalate sandbox: reads ~/.ssh' } }), 'escalate sandbox: reads ~/.ssh');
+  assert.equal(askerReasonOf({ displayReason: { zh: '', en: 'english copy' } }), 'english copy');
+  assert.equal(askerReasonOf({ displayReason: 'not a record', reason: 'audited sentence' }), 'audited sentence');
+  assert.equal(askerReasonOf({ reason: 'audited sentence' }), 'audited sentence');
+  assert.equal(askerReasonOf({}), undefined);
+  assert.equal(askerReasonOf({ reason: '   ' }), undefined);
+});
+
+test('normalizes and bounds a quoted reason', () => {
+  assert.equal(askerReasonOf({ reason: '  a\r\nb\u0000c  ' }), 'a\nbc');
+  const long = 'x'.repeat(REASON_MAX_CHARS * 2);
+  const quoted = askerReasonOf({ reason: long });
+  assert.equal(quoted.length, REASON_MAX_CHARS);
+  assert.ok(quoted.endsWith('…'));
+});
+
+test('quotes the asker’s reason above the standing explanation', () => {
+  const question = rejectionQuestion('bash', 'Auto review 拒绝了此调用：写到项目之外');
+  assert.equal(question.detail, [
+    '这次审批给出的理由：',
+    '',
+    '> Auto review 拒绝了此调用：写到项目之外',
+    '',
+    '你的理由会进入模型下一步的上下文，而不是让模型猜你的意图。',
+  ].join('\n'));
+  assert.equal(rejectionQuestion('bash').detail, '你的理由会进入模型下一步的上下文，而不是让模型猜你的意图。');
+});
+
+test('keeps a multi-line quote inside one blockquote', () => {
+  const question = rejectionQuestion('bash', 'first line\nsecond line');
+  assert.ok(question.detail.includes('> first line\n> second line'));
 });
 
 test('reads the typed reason out of an answer batch', () => {

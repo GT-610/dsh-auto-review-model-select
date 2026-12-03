@@ -32,6 +32,8 @@ The plugin registers an `approval/request` listener with `prepend`, so it wraps 
 3. You type a reason, or leave it empty to skip.
 4. The reason becomes a `notice`-form context message through `agent.inject()`, entering the model's next step; then the rejection settles as usual.
 
+The reason the approval card itself showed is quoted above the question: the reviewer's denial, a sandbox escalation explanation. The card is gone once you answer it, and `approval/asked` is audit-only — it never renders as a conversation row — so without the quote that reason would be lost outright. The quote is presentation only: it changes no answer and never enters the model-facing notice.
+
 The ordering is the point: the question is answered before settlement, so the reason and the tool error land in the same request. A reason collected afterwards would be too late — the model has already taken a step on the bare "no".
 
 The question has **no deadline**: a reason typed halfway is worth nothing, so only submitting, skipping, or cancelling the turn ends it. A skip, a profile without a question answerer, or a call made from a subagent all settle as the plain rejection would; the feature never changes the decision itself.
@@ -126,6 +128,7 @@ The card is a native form on the bundle's Plugins page: edits are staged, one **
 - Only tool calls carrying a `callId` are asked about. Application consent and computer-use consent have no correlated call, and their wording is not this plugin's to extend.
 - Rejections in a subagent session are not asked about: a human question must be owned by the live root session.
 - The question copy is Chinese: the Host cannot read the browser's interface language, and guessing it from the conversation would fail exactly where the answer matters, so only one language ships. It lives in `src/reason.ts` if you need it in another.
+- The quoted approval reason follows the same rule: `displayReason.zh` first, English when absent, then the audited `reason`, so on a non-Chinese interface the quote may not match the language the card just used.
 
 ## Development
 
