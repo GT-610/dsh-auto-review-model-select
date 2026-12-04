@@ -327,7 +327,12 @@ function Panel({ t, form, loadCatalog }: PanelProps): ReactElement {
 
   // A text draft is staged while it is typed and committed on blur or Enter;
   // leaving the page must not strand it, so the card writes whatever remains.
-  useEffect(() => () => { void form.commit(); }, [form]);
+  // The route check survives this cleanup: a write already crossing the wire
+  // can still need it, and the form drops it once that run ends.
+  useEffect(() => () => {
+    void form.commit();
+    form.detach();
+  }, [form]);
 
   const disabled = !state.writable;
   const groups = catalog?.groups ?? [];
@@ -397,13 +402,13 @@ function Panel({ t, form, loadCatalog }: PanelProps): ReactElement {
   // A commit re-runs the route check against the values the Host holds now, so
   // a concurrent write cannot leave the staged provider with a model it cannot
   // serve. The closure is refreshed after every render to read the current
-  // catalog.
+  // catalog, and it is not cleared here: an unmount can leave a commit running
+  // that still needs it.
   useEffect(() => {
-    form.beforeCommit = () => {
+    form.setBeforeCommit(() => {
       const current = form.getSnapshot();
       settleRoute(current.provider.text, current.model.text);
-    };
-    return () => { form.beforeCommit = undefined; };
+    });
   });
 
   // Hooks run before this line, so a namespace that stops being served does not
@@ -423,7 +428,7 @@ function Panel({ t, form, loadCatalog }: PanelProps): ReactElement {
             aria-describedby={describedBy}
             onChange={(event) => { form.edit('provider', event.target.value); }}
             onBlur={() => { commit(); }}
-            onKeyDown={(event) => { if (event.key === 'Enter') commit(); }}
+            onKeyDown={(event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) commit(); }}
           />
         )
         : (
@@ -455,7 +460,7 @@ function Panel({ t, form, loadCatalog }: PanelProps): ReactElement {
             disabled={disabled || provider === ''} aria-describedby={describedBy}
             onChange={(event) => { form.edit('model', event.target.value); }}
             onBlur={() => { commit(); }}
-            onKeyDown={(event) => { if (event.key === 'Enter') commit(); }}
+            onKeyDown={(event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) commit(); }}
           />
         )
         : (

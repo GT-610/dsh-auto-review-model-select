@@ -184,7 +184,10 @@ export class ReviewSettingsForm {
    * route rules against the configuration the Host holds now — a field another
    * writer changed since the draft was staged must not slip into the mutation.
    */
-  beforeCommit: (() => void) | undefined;
+  private beforeCommit: (() => void) | undefined;
+
+  /** Whether the card left while a commit still needed {@link beforeCommit}. */
+  private detached = false;
 
   /**
    * @param scope - the configuration form the Host shares for this bundle.
@@ -211,6 +214,36 @@ export class ReviewSettingsForm {
   dispose(): void {
     this.unsubscribe();
     this.listeners.clear();
+  }
+
+  /**
+   * Install the route check a commit runs before planning route writes.
+   *
+   * The card refreshes it after every render so the check reads the current
+   * catalog. Installing one also clears a detach left by an earlier mount of
+   * the same cached form: that card needs the check again.
+   * @param check - re-apply the route rules to the current drafts.
+   */
+  setBeforeCommit(check: () => void): void {
+    this.beforeCommit = check;
+    this.detached = false;
+  }
+
+  /**
+   * Detach the card that installed the route check.
+   *
+   * A commit already in flight, or queued behind one, still needs the check:
+   * the cached form outlives the card, and dropping it here would let the last
+   * round write a provider without clearing a model another client made
+   * incompatible. The check is dropped when that run ends; an idle form drops
+   * it now.
+   */
+  detach(): void {
+    if (this.saving) {
+      this.detached = true;
+      return;
+    }
+    this.beforeCommit = undefined;
   }
 
   /**
@@ -310,6 +343,12 @@ export class ReviewSettingsForm {
       } while (this.pending);
     } finally {
       this.saving = false;
+      // A card that left during this run can drop its route check now, after
+      // the last queued round has used it.
+      if (this.detached) {
+        this.detached = false;
+        this.beforeCommit = undefined;
+      }
       this.publish();
     }
   }

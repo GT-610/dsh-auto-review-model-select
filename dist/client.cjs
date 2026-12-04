@@ -119,6 +119,8 @@ var ReviewSettingsForm = class {
 	* writer changed since the draft was staged must not slip into the mutation.
 	*/
 	beforeCommit;
+	/** Whether the card left while a commit still needed {@link beforeCommit}. */
+	detached = false;
 	/**
 	* @param scope - the configuration form the Host shares for this bundle.
 	*/
@@ -146,6 +148,34 @@ var ReviewSettingsForm = class {
 	dispose() {
 		this.unsubscribe();
 		this.listeners.clear();
+	}
+	/**
+	* Install the route check a commit runs before planning route writes.
+	*
+	* The card refreshes it after every render so the check reads the current
+	* catalog. Installing one also clears a detach left by an earlier mount of
+	* the same cached form: that card needs the check again.
+	* @param check - re-apply the route rules to the current drafts.
+	*/
+	setBeforeCommit(check) {
+		this.beforeCommit = check;
+		this.detached = false;
+	}
+	/**
+	* Detach the card that installed the route check.
+	*
+	* A commit already in flight, or queued behind one, still needs the check:
+	* the cached form outlives the card, and dropping it here would let the last
+	* round write a provider without clearing a model another client made
+	* incompatible. The check is dropped when that run ends; an idle form drops
+	* it now.
+	*/
+	detach() {
+		if (this.saving) {
+			this.detached = true;
+			return;
+		}
+		this.beforeCommit = void 0;
 	}
 	/**
 	* Stage draft text for one field.
@@ -233,6 +263,10 @@ var ReviewSettingsForm = class {
 			} while (this.pending);
 		} finally {
 			this.saving = false;
+			if (this.detached) {
+				this.detached = false;
+				this.beforeCommit = void 0;
+			}
 			this.publish();
 		}
 	}
@@ -652,6 +686,7 @@ function Panel({ t, form, loadCatalog }) {
 	}, [attempt, loadCatalog]);
 	(0, react.useEffect)(() => () => {
 		form.commit();
+		form.detach();
 	}, [form]);
 	const disabled = !state.writable;
 	const groups = catalog?.groups ?? [];
@@ -711,13 +746,10 @@ function Panel({ t, form, loadCatalog }) {
 		commit();
 	};
 	(0, react.useEffect)(() => {
-		form.beforeCommit = () => {
+		form.setBeforeCommit(() => {
 			const current = form.getSnapshot();
 			settleRoute(current.provider.text, current.model.text);
-		};
-		return () => {
-			form.beforeCommit = void 0;
-		};
+		});
 	});
 	if (!state.available) return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Unavailable, { t });
 	const providerField = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ControlField, {
@@ -743,7 +775,7 @@ function Panel({ t, form, loadCatalog }) {
 				commit();
 			},
 			onKeyDown: (event) => {
-				if (event.key === "Enter") commit();
+				if (event.key === "Enter" && !event.nativeEvent.isComposing) commit();
 			}
 		}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("select", {
 			id: "plugin-config-auto-review-provider",
@@ -793,7 +825,7 @@ function Panel({ t, form, loadCatalog }) {
 				commit();
 			},
 			onKeyDown: (event) => {
-				if (event.key === "Enter") commit();
+				if (event.key === "Enter" && !event.nativeEvent.isComposing) commit();
 			}
 		}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("select", {
 			id: "plugin-config-auto-review-model",

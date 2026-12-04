@@ -268,6 +268,14 @@ async function blur(node) {
   });
 }
 
+/** Press Enter in one control, with or without an active IME composition. */
+async function enter(node, isComposing) {
+  await act(async () => {
+    node.props.onKeyDown({ key: 'Enter', nativeEvent: { isComposing } });
+    await tick();
+  });
+}
+
 /** Recorded mutations, copied into this realm so object comparisons work. */
 function opsOf(written) {
   return JSON.parse(JSON.stringify(written));
@@ -535,6 +543,24 @@ test('stages a typed value until the field is left, then writes it', async () =>
   ], 'leaving the field writes the draft');
 });
 
+test('ignores the Enter that confirms an IME candidate', async () => {
+  const plugin = loadPlugin();
+  const box = harness({
+    value: { provider: 'prov-a' },
+    remote: { modelCatalog: async () => { throw new Error('host not ready'); } },
+  });
+  const tree = await mount(plugin, box);
+
+  await change(inputById(tree, 'plugin-config-auto-review-provider'), 'prov-b');
+  await enter(inputById(tree, 'plugin-config-auto-review-provider'), true);
+  assert.equal(box.mutates.length, 0, 'an Enter that confirms a candidate leaves the draft staged');
+
+  await enter(inputById(tree, 'plugin-config-auto-review-provider'), false);
+  assert.deepEqual(opsOf(box.mutates), [
+    { ops: [{ op: 'set', path: ['provider'], value: 'prov-b' }], at: 4 },
+  ], 'a plain Enter writes the draft');
+});
+
 test('surfaces a refused catalog read inside the form', async () => {
   const plugin = loadPlugin();
   const tree = await mount(plugin, harness({
@@ -600,6 +626,62 @@ test('flushes a typed draft when the page is left', async () => {
   assert.deepEqual(opsOf(box.mutates), [
     { ops: [{ op: 'set', path: ['provider'], value: 'prov-b' }], at: 4 },
   ], 'leaving the page writes the pending text');
+});
+
+test('keeps the route check for a queued write after the page is left', async () => {
+  const form = configForm({
+    hold: true,
+    value: { provider: 'prov-a', model: 'model-y' },
+    user: { provider: 'prov-a', model: 'model-y' },
+  });
+  const plugin = loadPlugin();
+  const tree = await mount(plugin, harness({
+    form,
+    remote: {
+      modelCatalog: async () => ({
+        ok: true,
+        value: {
+          groups: [
+            { id: 'prov-a', name: 'A', models: [{ id: 'model-y', name: 'MY' }, { id: 'model-z', name: 'MZ' }] },
+            { id: 'prov-b', name: 'B', models: [{ id: 'model-y', name: 'MY' }] },
+          ],
+        },
+      }),
+    },
+  }));
+
+  // A write that does not touch the route is in flight.
+  await click(switchByLabel(tree, 't:repair'));
+  assert.equal(form.mutates.length, 1);
+
+  // Choosing provider B keeps model Y because B serves it; the edit queues.
+  await change(selectById(tree, 'plugin-config-auto-review-provider'), 'prov-b');
+  assert.equal(form.mutates.length, 1, 'the route edit waits for the in-flight write');
+
+  // Another client moves the model to one only provider A serves.
+  await act(async () => {
+    form.update('model', 'model-z');
+    await tick();
+  });
+
+  // Leave the page while the first write is still crossing the wire.
+  await act(async () => {
+    tree.unmount();
+    await tick();
+  });
+
+  await act(async () => {
+    form.release();
+    await tick();
+    await tick();
+    await tick();
+  });
+
+  assert.equal(form.mutates.length, 2);
+  assert.deepEqual(opsOf(form.mutates[1].ops), [
+    { op: 'set', path: ['provider'], value: 'prov-b' },
+    { op: 'set', path: ['model'], value: '' },
+  ], 'the queued round still clears a model the new provider cannot serve');
 });
 
 test('reports the write in flight and settles back to the hint', async () => {
