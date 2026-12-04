@@ -6,7 +6,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+
+- The settings card now saves each change as it settles instead of staging
+  every edit behind one **Save** button. Switches, selects, and resets write
+  immediately; a text field writes when it is left, on Enter, or when the page
+  is left. The button is gone, so a change can no longer sit unsaved because
+  nobody pressed it.
+- An edit made while another write is crossing the wire is queued into the same
+  run instead of being refused by the in-flight check, so two quick toggles both
+  land.
+- A write the Host refuses keeps the control's draft and shows a **Retry**
+  beside the failure instead of leaving the reader to edit the field again.
 
 ## [0.3.0] - 2026-12-03
 

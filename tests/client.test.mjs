@@ -49,7 +49,7 @@ function loadPlugin() {
 
 /**
  * A configuration form shaped like `ConfigFormController`, backed by a mutable
- * store so a save is observable the way a Host acceptance is.
+ * store so an auto-save is observable the way a Host acceptance is.
  */
 function configForm(options = {}) {
   const {
@@ -260,6 +260,14 @@ async function change(node, value) {
   });
 }
 
+/** Leave one control, which is what writes a text draft. */
+async function blur(node) {
+  await act(async () => {
+    node.props.onBlur();
+    await tick();
+  });
+}
+
 /** Recorded mutations, copied into this realm so object comparisons work. */
 function opsOf(written) {
   return JSON.parse(JSON.stringify(written));
@@ -335,51 +343,87 @@ test('renders the current values in native controls', async () => {
   assert.equal(switchByLabel(tree, 't:askReason').props['aria-checked'], true, 'the reason question defaults on');
   assert.equal(selectById(tree, 'plugin-config-auto-review-retry').props.value, '2');
   assert.equal(selectById(tree, 'plugin-config-auto-review-fallback').props.value, 'fail');
+  assert.equal(buttonByText(tree, 't:save'), undefined, 'the card offers no manual save');
 });
 
-test('stages switch edits until the save writes them once', async () => {
+test('writes a switch edit as soon as it settles', async () => {
   const box = harness({ value: { repair: true } });
   const plugin = loadPlugin();
   const tree = await mount(plugin, box);
   const { scope, mutates: written } = box;
 
   await click(switchByLabel(tree, 't:repair'));
-  assert.equal(switchByLabel(tree, 't:repair').props['aria-checked'], false, 'the draft shows the staged value');
-  assert.equal(written.length, 0, 'nothing is written before the save');
-
-  await click(buttonByText(tree, 't:save'));
 
   assert.deepEqual(opsOf(written), [{ ops: [{ op: 'set', path: ['repair'], value: false }], at: 4 }]);
   assert.equal(switchByLabel(tree, 't:repair').props['aria-checked'], false);
-  assert.equal(buttonByText(tree, 't:save').props.disabled, true, 'a saved form is no longer dirty');
   assert.equal(scope.getSnapshot().revision, 5);
+  assert.equal(textOf(tree.toJSON()).includes('t:autoSave'), true, 'the footer says changes are automatic');
 });
 
-test('keeps the drafts and says so when the Host refuses the save', async () => {
+test('writes an edit made while another is crossing the wire', async () => {
+  const form = configForm({ hold: true });
   const plugin = loadPlugin();
-  const box = harness({ value: { repair: true }, confirm: () => false });
-  const tree = await mount(plugin, box);
+  const tree = await mount(plugin, harness({ form }));
 
   await click(switchByLabel(tree, 't:repair'));
-  await click(buttonByText(tree, 't:save'));
+  assert.equal(form.mutates.length, 1, 'the first write is in flight');
+  assert.match(textOf(tree.toJSON()), /t:saving/);
 
-  assert.match(textOf(tree.toJSON()), /t:saveFailed/);
-  assert.equal(switchByLabel(tree, 't:repair').props['aria-checked'], false, 'the draft survives a refusal');
-  assert.equal(buttonByText(tree, 't:save').props.disabled, false, 'the reader can save again');
+  await click(switchByLabel(tree, 't:enabled'));
+  assert.equal(form.mutates.length, 1, 'the second edit waits for the first write');
+
+  await act(async () => {
+    form.release();
+    await tick();
+    await tick();
+    await tick();
+  });
+
+  assert.equal(form.mutates.length, 2, 'the queued edit is written after the first lands');
+  assert.deepEqual(opsOf(form.mutates[1].ops), [{ op: 'set', path: ['enabled'], value: false }]);
+  assert.equal(form.mutates[1].at, undefined, 'the queued edit fences at the latest revision');
+  assert.equal(switchByLabel(tree, 't:enabled').props['aria-checked'], false);
 });
 
-test('surfaces a transport failure as the same failed save', async () => {
+test('surfaces a transport failure and keeps the draft', async () => {
   const plugin = loadPlugin();
   const box = harness({ throws: true });
   const tree = await mount(plugin, box);
 
   await click(switchByLabel(tree, 't:enabled'));
-  await click(buttonByText(tree, 't:save'));
 
   assert.match(textOf(tree.toJSON()), /t:saveFailed/);
+  assert.equal(box.mutates.length, 1);
+  assert.equal(switchByLabel(tree, 't:enabled').props['aria-checked'], false, 'the draft survives the failure');
+  assert.ok(buttonByText(tree, 't:retrySave'), 'a failed write offers a retry');
 });
 
-test('resets an overridden field to the inherited value', async () => {
+test('keeps a refused write staged and retries it', async () => {
+  let attempts = 0;
+  const form = configForm({
+    value: { repair: true },
+    confirm: () => {
+      attempts += 1;
+      return attempts > 1;
+    },
+  });
+  const plugin = loadPlugin();
+  const tree = await mount(plugin, harness({ form }));
+
+  await click(switchByLabel(tree, 't:repair'));
+  assert.match(textOf(tree.toJSON()), /t:saveFailed/);
+  assert.equal(switchByLabel(tree, 't:repair').props['aria-checked'], false, 'the draft survives a refusal');
+  assert.equal(opsOf(form.mutates)[0].at, 4, 'the first attempt fences at the revision the draft started from');
+
+  await click(buttonByText(tree, 't:retrySave'));
+
+  assert.equal(opsOf(form.mutates)[1].at, undefined, 'the retry fences at the latest revision');
+  assert.equal(textOf(tree.toJSON()).includes('t:saveFailed'), false);
+  assert.equal(switchByLabel(tree, 't:repair').props['aria-checked'], false);
+  assert.equal(buttonByText(tree, 't:retrySave'), undefined, 'a landed retry removes the retry');
+});
+
+test('writes a reset as a clear as soon as it settles', async () => {
   const form = configForm({ value: { retry: 2 }, base: { retry: 1 }, user: { retry: 2 } });
   const plugin = loadPlugin();
   const tree = await mount(plugin, harness({ form }));
@@ -388,10 +432,9 @@ test('resets an overridden field to the inherited value', async () => {
   const reset = buttonByText(tree, 't:reset');
   assert.ok(reset, 'an overridden field offers the native reset');
   await click(reset);
-  assert.equal(selectById(tree, 'plugin-config-auto-review-retry').props.value, '1', 'the control previews the value it re-inherits');
 
-  await click(buttonByText(tree, 't:save'));
   assert.deepEqual(opsOf(form.mutates), [{ ops: [{ op: 'unset', path: ['retry'] }], at: 4 }]);
+  assert.equal(selectById(tree, 'plugin-config-auto-review-retry').props.value, '1', 'the control shows the value it re-inherited');
   assert.equal(textOf(tree.toJSON()).includes('t:overridden'), false, 'the reset control goes with the override');
 });
 
@@ -404,19 +447,22 @@ test('clears the model when the chosen provider does not serve it', async () => 
   const tree = await mount(plugin, harness({ form, remote: twoProviderCatalog() }));
 
   await change(selectById(tree, 'plugin-config-auto-review-provider'), 'prov-b');
-  assert.equal(selectById(tree, 'plugin-config-auto-review-model').props.value, '', 'the stale model is cleared in the draft');
 
-  await click(buttonByText(tree, 't:save'));
+  assert.equal(selectById(tree, 'plugin-config-auto-review-model').props.value, '', 'the stale model is cleared');
   assert.deepEqual(opsOf(form.mutates[0].ops), [
     { op: 'set', path: ['provider'], value: 'prov-b' },
     { op: 'set', path: ['model'], value: '' },
-  ]);
+  ], 'the route change lands as one mutation');
 });
 
 test('offers the Host catalog as provider, model, and effort selects', async () => {
   const plugin = loadPlugin();
-  const tree = await mount(plugin, harness({
+  const form = configForm({
     value: { provider: 'prov-a', model: 'model-a' },
+    user: { provider: 'prov-a', model: 'model-a' },
+  });
+  const tree = await mount(plugin, harness({
+    form,
     remote: {
       modelCatalog: async () => ({
         ok: true,
@@ -452,7 +498,7 @@ test('offers the Host catalog as provider, model, and effort selects', async () 
     ['', 'high', 'low'],
   );
   await change(effort, 'high');
-  await click(buttonByText(tree, 't:save'));
+  assert.deepEqual(opsOf(form.mutates[0].ops), [{ op: 'set', path: ['reasoningEffort'], value: 'high' }]);
 });
 
 test('keeps the model select locked until a provider is chosen', async () => {
@@ -463,19 +509,17 @@ test('keeps the model select locked until a provider is chosen', async () => {
   assert.equal(selectById(tree, 'plugin-config-auto-review-model').props.disabled, true);
 });
 
-test('falls back to native text fields when the catalog cannot be read', async () => {
+test('stages a typed value until the field is left, then writes it', async () => {
   const plugin = loadPlugin();
-  let calls = 0;
-  const tree = await mount(plugin, harness({
+  const box = harness({
     value: { provider: 'prov-a' },
     remote: {
       modelCatalog: async () => {
-        calls += 1;
-        if (calls === 1) throw new Error('host not ready');
-        return { ok: true, value: { groups: [{ id: 'prov-a', name: 'A', models: [] }] } };
+        throw new Error('host not ready');
       },
     },
-  }));
+  });
+  const tree = await mount(plugin, box);
 
   assert.match(textOf(tree.toJSON()), /host not ready/);
   assert.equal(selectById(tree, 'plugin-config-auto-review-provider'), undefined);
@@ -483,12 +527,12 @@ test('falls back to native text fields when the catalog cannot be read', async (
   assert.equal(provider.props.value, 'prov-a', 'the same field becomes a native text control');
 
   await change(provider, 'prov-b');
-  await click(buttonByText(tree, 't:save'));
-  assert.equal(calls, 1, 'staging a text edit does not re-read the catalog');
+  assert.equal(box.mutates.length, 0, 'typing does not write every keystroke');
 
-  await click(buttonByText(tree, 't:reloadCatalog'));
-  assert.equal(calls, 2);
-  assert.ok(selectById(tree, 'plugin-config-auto-review-provider'), 'the second read switches to selects');
+  await blur(inputById(tree, 'plugin-config-auto-review-provider'));
+  assert.deepEqual(opsOf(box.mutates), [
+    { ops: [{ op: 'set', path: ['provider'], value: 'prov-b' }], at: 4 },
+  ], 'leaving the field writes the draft');
 });
 
 test('surfaces a refused catalog read inside the form', async () => {
@@ -501,13 +545,14 @@ test('surfaces a refused catalog read inside the form', async () => {
   assert.equal(selectById(tree, 'plugin-config-auto-review-provider'), undefined);
 });
 
-test('renders the read-only notice and disables every control', async () => {
+test('renders the read-only notice, disables every control, and offers no save', async () => {
   const plugin = loadPlugin();
   const tree = await mount(plugin, harness({ writable: false }));
 
   assert.match(textOf(tree.toJSON()), /t:readOnly/);
   assert.equal(switchByLabel(tree, 't:enabled').props.disabled, true);
-  assert.equal(buttonByText(tree, 't:save').props.disabled, true);
+  assert.equal(buttonByText(tree, 't:save'), undefined);
+  assert.equal(textOf(tree.toJSON()).includes('t:autoSave'), false, 'the footer is hidden when nothing can be written');
 });
 
 test('renders the unavailable state for a page with no served form', async () => {
@@ -517,44 +562,54 @@ test('renders the unavailable state for a page with no served form', async () =>
   assert.match(textOf(unavailable.toJSON()), /t:unavailable/);
 
   const loading = await mount(plugin, harness({ status: 'loading' }));
-  assert.match(textOf(loading.toJSON()), /t:unavailable/, 'a namespace that is still loading shows the native unavailable line');
+  assert.match(textOf(loading.toJSON()), /t:unavailable/, 'a namespace that is still loading shows the unavailable line');
 
   const noForm = await mount(plugin, harness({ noForm: true }));
   assert.match(textOf(noForm.toJSON()), /t:unavailable/);
-
 });
-test('drops staged edits when the page is left', async () => {
+
+test('keeps an auto-saved value after the page is left', async () => {
   const plugin = loadPlugin();
   const box = harness({ value: { repair: true } });
   const tree = await mount(plugin, box);
 
   await click(switchByLabel(tree, 't:repair'));
-  assert.equal(switchByLabel(tree, 't:repair').props['aria-checked'], false, 'the draft is staged');
 
   await act(async () => {
     tree.unmount();
   });
 
   const again = await renderCard(box.registered[0]);
-  assert.equal(switchByLabel(again, 't:repair').props['aria-checked'], true, 'leaving the page discards the draft');
-  assert.equal(buttonByText(again, 't:save').props.disabled, true);
+  assert.equal(switchByLabel(again, 't:repair').props['aria-checked'], false, 'the value was written before the page left');
 });
 
-test('shows the save in flight while the Host decides', async () => {
+test('flushes a typed draft when the page is left', async () => {
+  const plugin = loadPlugin();
+  const box = harness({ remote: { modelCatalog: async () => { throw new Error('host not ready'); } } });
+  const tree = await mount(plugin, box);
+
+  await change(inputById(tree, 'plugin-config-auto-review-provider'), 'prov-b');
+  assert.equal(box.mutates.length, 0);
+
+  await act(async () => {
+    tree.unmount();
+    await tick();
+    await tick();
+  });
+
+  assert.deepEqual(opsOf(box.mutates), [
+    { ops: [{ op: 'set', path: ['provider'], value: 'prov-b' }], at: 4 },
+  ], 'leaving the page writes the pending text');
+});
+
+test('reports the write in flight and settles back to the hint', async () => {
   const form = configForm({ hold: true });
   const plugin = loadPlugin();
   const tree = await mount(plugin, harness({ form }));
 
   await click(switchByLabel(tree, 't:enabled'));
-  await act(async () => {
-    buttonByText(tree, 't:save').props.onClick();
-    await tick();
-  });
-
-  const saving = buttonByText(tree, 't:saving');
-  assert.ok(saving, 'the control reports the save in flight');
-  assert.equal(saving.props.disabled, true);
-  assert.equal(textOf(tree.toJSON()).includes('t:save'), false, 'the idle label is gone while saving');
+  assert.match(textOf(tree.toJSON()), /t:saving/);
+  assert.equal(textOf(tree.toJSON()).includes('t:autoSave'), false, 'the idle hint is gone while saving');
 
   await act(async () => {
     form.release();
@@ -562,8 +617,8 @@ test('shows the save in flight while the Host decides', async () => {
     await tick();
   });
 
-  assert.ok(buttonByText(tree, 't:save'), 'the idle label returns once the write lands');
-  assert.equal(buttonByText(tree, 't:save').props.disabled, true, 'a landed save leaves nothing dirty');
+  assert.match(textOf(tree.toJSON()), /t:autoSave/);
+  assert.equal(textOf(tree.toJSON()).includes('t:saving'), false);
 });
 
 test('clears the effort when the chosen model does not offer it', async () => {
@@ -594,9 +649,7 @@ test('clears the effort when the chosen model does not offer it', async () => {
   assert.equal(selectById(tree, 'plugin-config-auto-review-effort').props.value, 'high');
   await change(selectById(tree, 'plugin-config-auto-review-model'), 'model-b');
 
-  assert.equal(selectById(tree, 'plugin-config-auto-review-effort').props.value, '', 'the stale effort is dropped from the draft');
-
-  await click(buttonByText(tree, 't:save'));
+  assert.equal(selectById(tree, 'plugin-config-auto-review-effort').props.value, '', 'the stale effort is dropped');
   assert.deepEqual(opsOf(form.mutates[0].ops), [
     { op: 'set', path: ['model'], value: 'model-b' },
     { op: 'set', path: ['reasoningEffort'], value: '' },
@@ -628,34 +681,8 @@ test('marks and resets an inherited switch override', async () => {
   assert.equal(resets.length, 1, 'only the overridden switch offers a reset');
 
   await click(resets[0]);
-  assert.equal(switchByLabel(tree, 't:repair').props['aria-checked'], true, 'the reset previews the inherited value');
-
-  await click(buttonByText(tree, 't:save'));
+  assert.equal(switchByLabel(tree, 't:repair').props['aria-checked'], true, 'the reset shows the inherited value');
   assert.deepEqual(opsOf(form.mutates[0].ops), [{ op: 'unset', path: ['repair'] }]);
-});
-
-test('lets a corrected draft land after a refused save', async () => {
-  let refuse = true;
-  const form = configForm({
-    value: { repair: true },
-    confirm: () => {
-      if (!refuse) return true;
-      refuse = false;
-      return false;
-    },
-  });
-  const plugin = loadPlugin();
-  const tree = await mount(plugin, harness({ form }));
-
-  await click(switchByLabel(tree, 't:repair'));
-  await click(buttonByText(tree, 't:save'));
-  assert.match(textOf(tree.toJSON()), /t:saveFailed/);
-  assert.equal(opsOf(form.mutates)[0].at, 4, 'the first attempt fences at the revision the drafts started from');
-
-  await click(buttonByText(tree, 't:save'));
-  assert.equal(opsOf(form.mutates)[1].at, undefined, 'the retry fences at the latest revision');
-  assert.equal(textOf(tree.toJSON()).includes('t:saveFailed'), false);
-  assert.equal(buttonByText(tree, 't:save').props.disabled, true, 'the drafts cleared once the write landed');
 });
 
 test('clears the effort when a provider change keeps the model but not the effort', async () => {
@@ -683,8 +710,6 @@ test('clears the effort when a provider change keeps the model but not the effor
 
   assert.equal(selectById(tree, 'plugin-config-auto-review-model').props.value, 'model-x', 'the shared model id stays');
   assert.equal(selectById(tree, 'plugin-config-auto-review-effort').props.value, '', 'the effort the new route lacks is dropped');
-
-  await click(buttonByText(tree, 't:save'));
   assert.deepEqual(opsOf(form.mutates[0].ops), [
     { op: 'set', path: ['provider'], value: 'prov-b' },
     { op: 'set', path: ['reasoningEffort'], value: '' },
@@ -718,55 +743,15 @@ test('runs the route check when the provider is reset', async () => {
   assert.ok(providerRow, 'the provider row renders');
   await click(providerRow.findAll((node) => node.type === 'button' && textOf(node) === 't:reset')[0]);
 
-  assert.equal(selectById(tree, 'plugin-config-auto-review-provider').props.value, 'prov-b', 'the reset previews the inherited provider');
+  assert.equal(selectById(tree, 'plugin-config-auto-review-provider').props.value, 'prov-b', 'the reset shows the inherited provider');
   assert.equal(selectById(tree, 'plugin-config-auto-review-model').props.value, '', 'a model the inherited provider cannot serve is dropped');
-
-  await click(buttonByText(tree, 't:save'));
   assert.deepEqual(opsOf(form.mutates[0].ops), [
     { op: 'unset', path: ['provider'] },
     { op: 'set', path: ['model'], value: '' },
   ]);
 });
 
-test('re-checks the route before a save can write an incompatible pair', async () => {
-  const form = configForm({
-    value: { provider: 'prov-a', model: 'model-x' },
-    user: { provider: 'prov-a', model: 'model-x' },
-  });
-  const plugin = loadPlugin();
-  const tree = await mount(plugin, harness({
-    form,
-    remote: {
-      modelCatalog: async () => ({
-        ok: true,
-        value: {
-          groups: [
-            { id: 'prov-a', name: 'A', models: [{ id: 'model-x', name: 'MX' }, { id: 'model-y', name: 'MY' }] },
-            { id: 'prov-b', name: 'B', models: [{ id: 'model-x', name: 'MX' }] },
-          ],
-        },
-      }),
-    },
-  }));
-
-  // The shared model id survives the provider change on its own.
-  await change(selectById(tree, 'plugin-config-auto-review-provider'), 'prov-b');
-  assert.equal(selectById(tree, 'plugin-config-auto-review-model').props.value, 'model-x');
-
-  // Another client moves the model to one only the old provider serves.
-  await act(async () => {
-    form.update('model', 'model-y');
-    await tick();
-  });
-
-  await click(buttonByText(tree, 't:save'));
-  assert.deepEqual(opsOf(form.mutates[0].ops), [
-    { op: 'set', path: ['provider'], value: 'prov-b' },
-    { op: 'set', path: ['model'], value: '' },
-  ], 'the save drops the model the staged provider cannot serve');
-});
-
-test('leaves an unrelated save out of the route check', async () => {
+test('leaves an unrelated write out of the route check', async () => {
   const form = configForm({
     value: { provider: 'prov-b', model: 'model-y' },
     user: { provider: 'prov-b', model: 'model-y' },
@@ -789,12 +774,11 @@ test('leaves an unrelated save out of the route check', async () => {
 
   // The stored pair is already incompatible; the reader only toggles repair.
   await click(switchByLabel(tree, 't:repair'));
-  await click(buttonByText(tree, 't:save'));
 
   assert.deepEqual(opsOf(form.mutates[0].ops), [{ op: 'set', path: ['repair'], value: false }]);
 });
 
-test('matches an untrimmed model draft to the catalog it saves as', async () => {
+test('matches an untrimmed model draft to the catalog it writes as', async () => {
   let calls = 0;
   const box = harness({
     value: { provider: 'prov-a' },
@@ -814,15 +798,16 @@ test('matches an untrimmed model draft to the catalog it saves as', async () => 
 
   // Typed while the catalog was unavailable, so the draft keeps its spaces.
   await change(inputById(tree, 'plugin-config-auto-review-model'), ' model-b ');
+  assert.equal(box.mutates.length, 0, 'typing stays staged');
+  await blur(inputById(tree, 'plugin-config-auto-review-model'));
 
   await click(buttonByText(tree, 't:reloadCatalog'));
   assert.equal(
     selectById(tree, 'plugin-config-auto-review-model').props.value,
     'model-b',
-    'the reloaded picker shows the trimmed id the save will write',
+    'the reloaded picker shows the trimmed id the write stored',
   );
 
-  await click(buttonByText(tree, 't:save'));
   assert.deepEqual(opsOf(box.mutates), [
     { ops: [{ op: 'set', path: ['model'], value: 'model-b' }], at: 4 },
   ], 'the served model survives the compatibility check');

@@ -1,13 +1,14 @@
 /**
  * The card's one stylesheet.
  *
- * Everything the shipped form primitives already draw — the save, the switch,
- * the tags — comes from those components. What is left is the field row and the
- * two controls the card builds itself: the enum picker and the free-text input.
- * Their metrics and tokens are copied from the shipped form styles
- * (`settings-form/fields.module.css`, the Models section's `select.input`), so
- * the card measures and colors like a native page even though its class names
- * cannot come from a shipped CSS module.
+ * Everything the shipped components already draw — the switch and the tags —
+ * comes from those components. What is left is the page frame, the field row,
+ * the footer that reports the auto-save, and the two controls the card builds
+ * itself: the enum picker and the free-text input. Their metrics and tokens are
+ * copied from the shipped form styles (`settings-form/fields.module.css`, the
+ * Models section's `select.input`), so the card measures and colors like a
+ * native page even though its class names cannot come from a shipped CSS
+ * module.
  *
  * A row keeps the label beside its control and the explanation on its own line
  * under the control, so a page with a handful of wide controls stays compact;
@@ -27,6 +28,13 @@ const CHEVRON =
 
 /** The card's stylesheet text. */
 export const STYLES = `
+/* The page frame: the read-only notice, the sections, and the auto-save footer. */
+[${SCOPE}] .ar-form { display: flex; flex-direction: column; }
+[${SCOPE}] .ar-frame-notice { margin: 0 0 12px; font-size: 12px; line-height: 1.5; color: var(--dsw-alias-label-tertiary); }
+[${SCOPE}] .ar-footer { display: flex; align-items: center; gap: 8px; padding-top: 16px; }
+[${SCOPE}] .ar-status { flex: 1; min-width: 0; margin: 0; font-size: 12px; line-height: 1.5; color: var(--dsw-alias-label-tertiary); }
+[${SCOPE}] .ar-status-failed { color: var(--dsw-alias-label-error); }
+
 /* Sections: title, then rows, told apart by spacing alone. */
 [${SCOPE}] .ar-section { display: flex; flex-direction: column; }
 [${SCOPE}] .ar-section + .ar-section { margin-top: 32px; }

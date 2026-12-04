@@ -1,15 +1,17 @@
 /**
- * Staged form state for the Auto review settings card.
+ * Auto-saving form state for the Auto review settings card.
  *
- * The card is a native Plugins form: it stages what the reader picks and writes
- * every edit only when they press Save. That is the behaviour every shipped
- * settings form has, so the plugin follows the same contract — the controls
- * render drafts, `save` performs one revision-fenced mutation, and leaving the
- * page drops the drafts.
+ * A change writes itself: switches, selects, and resets commit as soon as the
+ * control reports them, and a text draft commits when the card commits — the
+ * card does that on blur, Enter, or when the page is left. There is no save
+ * button and no staged preview that could be forgotten: what the Host accepted
+ * is what the controls show, and a refused write stays on screen with a retry.
  *
- * The class is plain TypeScript with no React: the card reads it through
- * `useSyncExternalStore`, so the staging rules can be tested without a
- * renderer.
+ * A commit that arrives while another is crossing the wire joins the same run,
+ * so a quick second edit is written instead of dropped by the first write's
+ * in-flight check. The class is plain TypeScript with no React: the card reads
+ * it through `useSyncExternalStore`, so the staging rules can be tested without
+ * a renderer.
  *
  * @module dsh-auto-review-model-select/client/form
  */
@@ -24,7 +26,7 @@ import type {
  * The configuration form the Host page shares for this bundle.
  *
  * Only the reads and the one atomic write are named: the card never calls
- * `set`/`unset`, because a save must land as a single mutation.
+ * `set`/`unset`, because a commit must land as a single mutation.
  */
 interface ConfigScope {
   getSnapshot(): {
@@ -140,7 +142,7 @@ const FIELD_ORDER: readonly FieldName[] = [
   'enabled', 'provider', 'model', 'reasoningEffort', 'repair', 'hint', 'retry', 'fallback', 'askReason',
 ];
 
-/** Fields a compatibility check can clear; only a save that stages one needs it. */
+/** Fields a compatibility check can clear; only a commit that stages one needs it. */
 const ROUTE_FIELDS: readonly FieldName[] = ['provider', 'model', 'reasoningEffort'];
 
 /** One staged edit. */
@@ -161,7 +163,7 @@ function carries(user: unknown, field: FieldName): boolean {
 }
 
 /**
- * Stage the card's edits and write them on save.
+ * Stage the card's edits and write them as they settle.
  *
  * The class publishes one immutable snapshot per change, so the card can read it
  * through `useSyncExternalStore` without rebuilding the projection on every
@@ -173,15 +175,16 @@ export class ReviewSettingsForm {
   private readonly unsubscribe: () => void;
   private revisionAtStaging: number | undefined;
   private saving = false;
+  private pending = false;
   private failed = false;
   private current: ReviewSettingsSnapshot;
 
   /**
-   * Check run before a save plans its writes, so the card can re-apply the
+   * Check run before a commit plans its writes, so the card can re-apply the
    * route rules against the configuration the Host holds now — a field another
-   * writer changed between staging and saving must not slip into the mutation.
+   * writer changed since the draft was staged must not slip into the mutation.
    */
-  beforeSave: (() => void) | undefined;
+  beforeCommit: (() => void) | undefined;
 
   /**
    * @param scope - the configuration form the Host shares for this bundle.
@@ -212,84 +215,107 @@ export class ReviewSettingsForm {
 
   /**
    * Stage draft text for one field.
+   *
+   * Staging alone writes nothing: a change that spans several fields, such as a
+   * provider that also clears a model it no longer serves, must land as one
+   * mutation. The card calls {@link commit} once the whole change is staged.
    * @param field - field to edit.
    * @param text - the draft the control now shows.
    */
   edit(field: FieldName, text: string): void {
     this.revisionAtStaging ??= this.scope.getSnapshot().revision;
     this.drafts.set(field, { text, clear: false });
-    this.failed = false;
     this.publish();
   }
 
   /**
-   * Stage a clear, so saving lets the field re-inherit the composition layer.
+   * Stage a clear, so committing lets the field re-inherit the composition layer.
    * @param field - field to reset.
    */
   resetField(field: FieldName): void {
     const snapshot = this.scope.getSnapshot();
     this.revisionAtStaging ??= snapshot.revision;
     // The control shows the value it re-inherits, which is what the reader sees
-    // after saving; the draft itself says the write is a clear.
+    // after the commit; the draft itself says the write is a clear.
     this.drafts.set(field, { text: SPECS[field].format(read(snapshot.base, field)), clear: true });
-    this.failed = false;
-    this.publish();
-  }
-
-  /** Drop every staged edit. */
-  discard(): void {
-    if (this.drafts.size === 0 && !this.failed) return;
-    this.drafts.clear();
-    this.revisionAtStaging = undefined;
-    this.failed = false;
     this.publish();
   }
 
   /**
    * Write every staged edit as one mutation, then re-read what the Host accepted.
    *
-   * A save the Host refuses keeps its drafts: the reader can correct them
-   * instead of retyping, and the card says the write did not land. The next
-   * attempt fences at the latest revision rather than the one the drafts were
-   * staged against — a stale fence would refuse every retry, so keeping the
-   * drafts would be pointless. Only the fields the reader staged are written,
-   * so a concurrent change to another field is untouched.
+   * A commit that arrives while one is in flight is not dropped: it marks
+   * another round, and when the first write lands the loop plans the drafts
+   * that remain. Only the drafts covered by a landed write are removed, and
+   * only when the control has not staged a newer text meanwhile, so a fast
+   * second edit survives instead of disappearing for a round trip.
    *
-   * The route check runs again here, against the configuration the Host holds
-   * now: a concurrent write may have made a staged provider and the current
-   * model incompatible since the drafts were staged.
-   * @returns settlement once the write and the recovery read are done.
+   * A write the Host refuses keeps its drafts and says so; the retry fences at
+   * the latest revision rather than the one the drafts were staged against — a
+   * stale fence would refuse every retry. Only the fields the reader staged are
+   * written, so a concurrent change to another field is untouched.
+   *
+   * The route check runs here, against the configuration the Host holds now: a
+   * concurrent write may have made a staged provider and the current model
+   * incompatible since the draft was staged.
+   * @returns settlement once every write and recovery read are done.
    */
-  async save(): Promise<void> {
-    if (this.saving || this.scope.getSnapshot().writable !== true) return;
-    // Only a save that changes the route needs the check: saving another field
-    // must not rewrite a pair the reader never touched.
-    if (ROUTE_FIELDS.some(field => this.drafts.has(field))) this.beforeSave?.();
-    const ops = this.plan();
-    if (ops === undefined || ops.length === 0) return;
+  async commit(): Promise<void> {
+    if (this.scope.getSnapshot().writable !== true || this.drafts.size === 0) return;
+    if (this.saving) {
+      this.pending = true;
+      return;
+    }
     this.saving = true;
     this.failed = false;
     this.publish();
     try {
-      const landed = await this.scope.mutate(ops, this.revisionAtStaging);
-      if (landed) {
-        this.drafts.clear();
+      do {
+        this.pending = false;
+        // Only a commit that changes the route needs the check: writing another
+        // field must not rewrite a pair the reader never touched.
+        if (ROUTE_FIELDS.some(field => this.drafts.has(field))) this.beforeCommit?.();
+        // The drafts this write covers. An edit that lands while the mutation
+        // crosses the wire keeps its own draft and is written on the next round.
+        const covered = new Map(this.drafts);
+        const ops = this.plan();
+        // An invalid draft blocks the write instead of being dropped with it.
+        if (ops === undefined) break;
+        if (ops.length === 0) {
+          // A draft equal to the stored value writes nothing, so clearing it
+          // leaves the form idle rather than permanently dirty.
+          for (const [field, draft] of covered) {
+            if (this.drafts.get(field) === draft) this.drafts.delete(field);
+          }
+          this.revisionAtStaging = undefined;
+          break;
+        }
+        let landed = false;
+        try {
+          landed = await this.scope.mutate(ops, this.revisionAtStaging);
+        } catch {
+          landed = false;
+        }
+        if (!landed) {
+          this.failed = true;
+          // A refused write must not pin the retry to a revision the Host has
+          // already moved past.
+          this.revisionAtStaging = undefined;
+          break;
+        }
+        for (const [field, draft] of covered) {
+          if (this.drafts.get(field) === draft) this.drafts.delete(field);
+        }
         this.revisionAtStaging = undefined;
-      }
-      this.failed = !landed;
-    } catch {
-      this.failed = true;
+      } while (this.pending);
     } finally {
       this.saving = false;
-      // A refused save must not pin the next attempt to a revision the Host
-      // has already moved past.
-      if (this.failed) this.revisionAtStaging = undefined;
       this.publish();
     }
   }
 
   /**
-   * The writes a save would send, in staging order.
+   * The writes a commit would send, in staging order.
    * @returns the ops, or undefined when a draft is not a value its field accepts.
    */
   private plan(): SettingsFormPathOp[] | undefined {

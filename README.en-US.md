@@ -104,7 +104,7 @@ Then run `pnpm dev` (`tsdown --watch`). A Client change takes effect on a page r
 
 The same fields can be set on the plugin row in `cordis.patch.yml`; the settings card edits that same configuration.
 
-The card is a native form on the bundle's Plugins page: edits are staged, one **Save** writes them as a single change, and leaving the page drops the drafts. Fields are volatile, so a saved change applies to the next reviewed call without restarting the plugin. The card's own "Enable this plugin" switch controls the plugin's behaviour and is independent of the bundle switch in the page's header.
+The card saves as you change it: switches and selects write immediately, a text field writes when you leave it or press Enter, and leaving the page flushes a pending draft. There is no **Save** button. A refused write keeps your change on screen with a **Retry**. Fields are volatile, so a change applies to the next reviewed call without restarting the plugin. The card's own "Enable this plugin" switch controls the plugin's behaviour and is independent of the bundle switch in the page's header.
 
 ## How it works
 
