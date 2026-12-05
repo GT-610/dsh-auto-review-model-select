@@ -82,7 +82,7 @@ const FIELD_ORDER = [
 	"fallback",
 	"askReason"
 ];
-/** Fields a compatibility check can clear; only a save that stages one needs it. */
+/** Fields a compatibility check can clear; only a commit that stages one needs it. */
 const ROUTE_FIELDS = [
 	"provider",
 	"model",
@@ -97,7 +97,7 @@ function carries(user, field) {
 	return typeof user === "object" && user !== null && Object.hasOwn(user, field);
 }
 /**
-* Stage the card's edits and write them on save.
+* Stage the card's edits and write them as they settle.
 *
 * The class publishes one immutable snapshot per change, so the card can read it
 * through `useSyncExternalStore` without rebuilding the projection on every
@@ -108,16 +108,18 @@ var ReviewSettingsForm = class {
 	drafts = /* @__PURE__ */ new Map();
 	listeners = /* @__PURE__ */ new Set();
 	unsubscribe;
-	revisionAtStaging;
 	saving = false;
+	pending = false;
 	failed = false;
 	current;
 	/**
-	* Check run before a save plans its writes, so the card can re-apply the
+	* Check run before a commit plans its writes, so the card can re-apply the
 	* route rules against the configuration the Host holds now — a field another
-	* writer changed between staging and saving must not slip into the mutation.
+	* writer changed since the draft was staged must not slip into the mutation.
 	*/
-	beforeSave;
+	beforeCommit;
+	/** Whether the card left while a commit still needed {@link beforeCommit}. */
+	detached = false;
 	/**
 	* @param scope - the configuration form the Host shares for this bundle.
 	*/
@@ -147,81 +149,129 @@ var ReviewSettingsForm = class {
 		this.listeners.clear();
 	}
 	/**
+	* Install the route check a commit runs before planning route writes.
+	*
+	* The card refreshes it after every render so the check reads the current
+	* catalog. Installing one also clears a detach left by an earlier mount of
+	* the same cached form: that card needs the check again.
+	* @param check - re-apply the route rules to the current drafts.
+	*/
+	setBeforeCommit(check) {
+		this.beforeCommit = check;
+		this.detached = false;
+	}
+	/**
+	* Detach the card that installed the route check.
+	*
+	* A commit already in flight, or queued behind one, still needs the check:
+	* the cached form outlives the card, and dropping it here would let the last
+	* round write a provider without clearing a model another client made
+	* incompatible. The check is dropped when that run ends; an idle form drops
+	* it now.
+	*/
+	detach() {
+		if (this.saving) {
+			this.detached = true;
+			return;
+		}
+		this.beforeCommit = void 0;
+	}
+	/**
 	* Stage draft text for one field.
+	*
+	* Staging alone writes nothing: a change that spans several fields, such as a
+	* provider that also clears a model it no longer serves, must land as one
+	* mutation. The card calls {@link commit} once the whole change is staged.
 	* @param field - field to edit.
 	* @param text - the draft the control now shows.
 	*/
 	edit(field, text) {
-		this.revisionAtStaging ??= this.scope.getSnapshot().revision;
 		this.drafts.set(field, {
 			text,
 			clear: false
 		});
-		this.failed = false;
 		this.publish();
 	}
 	/**
-	* Stage a clear, so saving lets the field re-inherit the composition layer.
+	* Stage a clear, so committing lets the field re-inherit the composition layer.
 	* @param field - field to reset.
 	*/
 	resetField(field) {
 		const snapshot = this.scope.getSnapshot();
-		this.revisionAtStaging ??= snapshot.revision;
 		this.drafts.set(field, {
 			text: SPECS[field].format(read(snapshot.base, field)),
 			clear: true
 		});
-		this.failed = false;
-		this.publish();
-	}
-	/** Drop every staged edit. */
-	discard() {
-		if (this.drafts.size === 0 && !this.failed) return;
-		this.drafts.clear();
-		this.revisionAtStaging = void 0;
-		this.failed = false;
 		this.publish();
 	}
 	/**
 	* Write every staged edit as one mutation, then re-read what the Host accepted.
 	*
-	* A save the Host refuses keeps its drafts: the reader can correct them
-	* instead of retyping, and the card says the write did not land. The next
-	* attempt fences at the latest revision rather than the one the drafts were
-	* staged against — a stale fence would refuse every retry, so keeping the
-	* drafts would be pointless. Only the fields the reader staged are written,
-	* so a concurrent change to another field is untouched.
+	* A commit that arrives while one is in flight is not dropped: it marks
+	* another round, and when the first write lands the loop plans the drafts
+	* that remain. Only the drafts covered by a landed write are removed, and
+	* only when the control has not staged a newer text meanwhile, so a fast
+	* second edit survives instead of disappearing for a round trip.
 	*
-	* The route check runs again here, against the configuration the Host holds
-	* now: a concurrent write may have made a staged provider and the current
-	* model incompatible since the drafts were staged.
-	* @returns settlement once the write and the recovery read are done.
+	* A write the Host refuses keeps its drafts and says so; the next attempt
+	* reads the then-current revision rather than reusing the refused one, so a
+	* stale fence cannot refuse every retry. Only the fields the reader staged
+	* are written, so a concurrent change to another field is untouched.
+	*
+	* Every round fences at the revision it read before planning, including a
+	* round queued behind an in-flight write: the route check and the write then
+	* cover the same configuration, and a change another client makes after that
+	* read is refused instead of being overwritten.
+	*
+	* The route check runs here, against the configuration the Host holds now: a
+	* concurrent write may have made a staged provider and the current model
+	* incompatible since the draft was staged.
+	* @returns settlement once every write and recovery read are done.
 	*/
-	async save() {
-		if (this.saving || this.scope.getSnapshot().writable !== true) return;
-		if (ROUTE_FIELDS.some((field) => this.drafts.has(field))) this.beforeSave?.();
-		const ops = this.plan();
-		if (ops === void 0 || ops.length === 0) return;
+	async commit() {
+		if (this.scope.getSnapshot().writable !== true || this.drafts.size === 0) return;
+		if (this.saving) {
+			this.pending = true;
+			return;
+		}
 		this.saving = true;
 		this.failed = false;
 		this.publish();
 		try {
-			const landed = await this.scope.mutate(ops, this.revisionAtStaging);
-			if (landed) {
-				this.drafts.clear();
-				this.revisionAtStaging = void 0;
-			}
-			this.failed = !landed;
-		} catch {
-			this.failed = true;
+			do {
+				this.pending = false;
+				const revision = this.scope.getSnapshot().revision;
+				if (ROUTE_FIELDS.some((field) => this.drafts.has(field))) this.beforeCommit?.();
+				const covered = new Map(this.drafts);
+				const ops = this.plan();
+				if (ops === void 0) break;
+				if (ops.length === 0) {
+					for (const [field, draft] of covered) if (this.drafts.get(field) === draft) this.drafts.delete(field);
+					break;
+				}
+				let landed = false;
+				try {
+					landed = await this.scope.mutate(ops, revision);
+				} catch {
+					landed = false;
+				}
+				if (!landed) {
+					this.failed = true;
+					break;
+				}
+				for (const [field, draft] of covered) if (this.drafts.get(field) === draft) this.drafts.delete(field);
+			} while (this.pending);
 		} finally {
 			this.saving = false;
-			if (this.failed) this.revisionAtStaging = void 0;
+			if (this.detached) {
+				this.detached = false;
+				this.beforeCommit = void 0;
+			}
 			this.publish();
 		}
 	}
 	/**
-	* The writes a save would send, in staging order.
+	* The writes a commit would send, in staging order.
 	* @returns the ops, or undefined when a draft is not a value its field accepts.
 	*/
 	plan() {
@@ -294,13 +344,14 @@ var ReviewSettingsForm = class {
 /**
 * The card's one stylesheet.
 *
-* Everything the shipped form primitives already draw — the save, the switch,
-* the tags — comes from those components. What is left is the field row and the
-* two controls the card builds itself: the enum picker and the free-text input.
-* Their metrics and tokens are copied from the shipped form styles
-* (`settings-form/fields.module.css`, the Models section's `select.input`), so
-* the card measures and colors like a native page even though its class names
-* cannot come from a shipped CSS module.
+* Everything the shipped components already draw — the switch and the tags —
+* comes from those components. What is left is the page frame, the field row,
+* the footer that reports the auto-save, and the two controls the card builds
+* itself: the enum picker and the free-text input. Their metrics and tokens are
+* copied from the shipped form styles (`settings-form/fields.module.css`, the
+* Models section's `select.input`), so the card measures and colors like a
+* native page even though its class names cannot come from a shipped CSS
+* module.
 *
 * A row keeps the label beside its control and the explanation on its own line
 * under the control, so a page with a handful of wide controls stays compact;
@@ -314,6 +365,13 @@ var ReviewSettingsForm = class {
 const SCOPE = "data-dsh-auto-review";
 /** The card's stylesheet text. */
 const STYLES = `
+/* The page frame: the read-only notice, the sections, and the auto-save footer. */
+[${SCOPE}] .ar-form { display: flex; flex-direction: column; }
+[${SCOPE}] .ar-frame-notice { margin: 0 0 12px; font-size: 12px; line-height: 1.5; color: var(--dsw-alias-label-tertiary); }
+[${SCOPE}] .ar-footer { display: flex; align-items: center; gap: 8px; padding-top: 16px; }
+[${SCOPE}] .ar-status { flex: 1; min-width: 0; margin: 0; font-size: 12px; line-height: 1.5; color: var(--dsw-alias-label-tertiary); }
+[${SCOPE}] .ar-status-failed { color: var(--dsw-alias-label-error); }
+
 /* Sections: title, then rows, told apart by spacing alone. */
 [${SCOPE}] .ar-section { display: flex; flex-direction: column; }
 [${SCOPE}] .ar-section + .ar-section { margin-top: 32px; }
@@ -383,18 +441,20 @@ const STYLES = `
 `;
 // src/client/index.tsx
 /**
-* Settings card for Auto review, rendered as a native Plugins form.
+* Settings card for Auto review, rendered as a page on the bundle's Plugins
+* page.
 *
-* The card is one page on the bundle's Plugins page, between the bundle's
-* description and its rows, so it draws no title or introduction of its own:
-* the shipped form frame supplies the save, the read-only notice, and the
-* unavailable state, and the controls below are the shipped components
-* (`SettingsForm`, `Switch`, `Tag`, `Button`) plus the row's own select and text
-* input, styled to the shipped field geometry. The only copy the page relies on
+* The card draws no title or introduction of its own: the Plugins page prints
+* the bundle's name and description above it. Its controls are the shipped
+* components (`Switch`, `Tag`, `Button`) plus the row's own select and text
+* input, styled to the shipped field geometry, and the footer reports the
+* auto-save instead of offering a save button.
 *
-* Edits are staged and written by the form's one save, matching every shipped
-* card; the model list comes from the Host catalog over the `remote.session`
-* gateway, and without it the same rows fall back to text inputs.
+* A change settles immediately: switches, selects, and resets commit as soon as
+* the control reports them, and a text draft commits when the control is left,
+* on Enter, or when the page is left. The model list comes from the Host
+* catalog over the `remote.session` gateway, and without it the same rows fall
+* back to text inputs.
 *
 * @module dsh-auto-review-model-select/client
 */
@@ -435,10 +495,11 @@ const DICTS = {
 		fallbackHint: "\"Ask me\" turns the call into a normal approval prompt, so a reviewer slip never blocks work silently.",
 		askReason: "Ask me why after I reject",
 		askReasonHint: "A rejection can only say no, so the model would guess your intent. After it, one short question puts your reason into the model’s next step. The question never times out: skip it to settle the rejection at once.",
-		save: "Save",
 		saving: "Saving…",
 		saveFailed: "The Host did not accept that change.",
-		readOnly: "This profile stores settings read-only, so nothing here can be saved.",
+		retrySave: "Retry",
+		autoSave: "Changes save automatically; text fields save when you leave them.",
+		readOnly: "This profile stores settings read-only, so changes cannot be saved here.",
 		unavailable: "This profile has no editable configuration for this entry.",
 		overridden: "Customized",
 		reset: "Reset",
@@ -476,10 +537,11 @@ const DICTS = {
 		fallbackHint: "“转人工审批”会把这次调用变成普通审批弹窗，审查失误不会静默卡住工作。",
 		askReason: "我拒绝后，问一句为什么",
 		askReasonHint: "审批只能答“允许/拒绝”，模型只能猜你的意图。拒绝后补一句理由，它就会进入模型下一步的上下文；提问不设时限，不想写就点「跳过」。",
-		save: "保存",
 		saving: "正在保存…",
 		saveFailed: "Host 没有接受这次修改。",
-		readOnly: "当前 profile 以只读方式保存设置，这里的内容无法保存。",
+		retrySave: "重试",
+		autoSave: "改动自动保存；文本框在离开输入框时写入。",
+		readOnly: "当前 profile 以只读方式保存设置，这里的修改无法写入。",
 		unavailable: "当前 profile 没有这份插件的可编辑配置。",
 		overridden: "已自定义",
 		reset: "恢复默认",
@@ -493,16 +555,6 @@ const RETRY_CHOICES = [
 	"1",
 	"2"
 ];
-/** The frame's copy, from the card's own dictionary. */
-function formLabels(t) {
-	return {
-		unavailable: t("unavailable"),
-		readOnly: t("readOnly"),
-		saveFailed: t("saveFailed"),
-		save: t("save"),
-		saving: t("saving")
-	};
-}
 /** The attribute object that scopes the card's stylesheet. */
 const SCOPED = { [SCOPE]: "" };
 /** Render the card's own stylesheet once, inside the scoped wrapper. */
@@ -596,7 +648,7 @@ function SwitchRow(props) {
 }
 /**
 * Render the settings page.
-* @param props - the translator, the staged form, and the catalog read.
+* @param props - the translator, the auto-saving form, and the catalog read.
 * @returns the page's form.
 */
 function Panel({ t, form, loadCatalog }) {
@@ -632,7 +684,11 @@ function Panel({ t, form, loadCatalog }) {
 			alive = false;
 		};
 	}, [attempt, loadCatalog]);
-	const disabled = !state.writable || state.saving;
+	(0, react.useEffect)(() => () => {
+		form.commit();
+		form.detach();
+	}, [form]);
+	const disabled = !state.writable;
 	const groups = catalog?.groups ?? [];
 	const provider = state.provider.text.trim();
 	const model = state.model.text.trim();
@@ -641,6 +697,10 @@ function Panel({ t, form, loadCatalog }) {
 	const selectedModel = group?.models.find((candidate) => candidate.id === model);
 	const efforts = selectedModel?.reasoning?.efforts ?? [];
 	const catalogUnavailable = catalog === null;
+	/** Write whatever the controls have staged. */
+	const commit = () => {
+		form.commit();
+	};
 	/**
 	* Stage the clears a route change implies: a model the provider does not
 	* serve falls back to the main model, and an effort the chosen model does
@@ -666,30 +726,32 @@ function Panel({ t, form, loadCatalog }) {
 	const chooseProvider = (next) => {
 		form.edit("provider", next);
 		settleRoute(next, form.getSnapshot().model.text);
+		commit();
 	};
 	const resetProvider = () => {
 		form.resetField("provider");
 		const after = form.getSnapshot();
 		settleRoute(after.provider.text, after.model.text);
+		commit();
 	};
 	const chooseModel = (next) => {
 		form.edit("model", next);
 		settleRoute(form.getSnapshot().provider.text, next);
+		commit();
 	};
 	const resetModel = () => {
 		form.resetField("model");
 		const after = form.getSnapshot();
 		settleRoute(after.provider.text, after.model.text);
+		commit();
 	};
 	(0, react.useEffect)(() => {
-		form.beforeSave = () => {
+		form.setBeforeCommit(() => {
 			const current = form.getSnapshot();
 			settleRoute(current.provider.text, current.model.text);
-		};
-		return () => {
-			form.beforeSave = void 0;
-		};
+		});
 	});
+	if (!state.available) return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Unavailable, { t });
 	const providerField = /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ControlField, {
 		id: "plugin-config-auto-review-provider",
 		label: t("provider"),
@@ -708,6 +770,12 @@ function Panel({ t, form, loadCatalog }) {
 			"aria-describedby": describedBy,
 			onChange: (event) => {
 				form.edit("provider", event.target.value);
+			},
+			onBlur: () => {
+				commit();
+			},
+			onKeyDown: (event) => {
+				if (event.key === "Enter" && !event.nativeEvent.isComposing) commit();
 			}
 		}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("select", {
 			id: "plugin-config-auto-review-provider",
@@ -751,7 +819,13 @@ function Panel({ t, form, loadCatalog }) {
 			disabled: disabled || provider === "",
 			"aria-describedby": describedBy,
 			onChange: (event) => {
-				chooseModel(event.target.value);
+				form.edit("model", event.target.value);
+			},
+			onBlur: () => {
+				commit();
+			},
+			onKeyDown: (event) => {
+				if (event.key === "Enter" && !event.nativeEvent.isComposing) commit();
 			}
 		}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("select", {
 			id: "plugin-config-auto-review-model",
@@ -778,16 +852,14 @@ function Panel({ t, form, loadCatalog }) {
 			]
 		})
 	});
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Scoped, { children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(_deepseek_ai_dsh_client_ui_primitives.SettingsForm, {
-		labels: formLabels(t),
-		state,
-		onSave: () => {
-			form.save();
-		},
-		onDiscard: () => {
-			form.discard();
-		},
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Scoped, { children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+		className: "ar-form",
 		children: [
+			state.writable ? null : /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+				className: "ar-frame-notice",
+				role: "status",
+				children: t("readOnly")
+			}),
 			/* @__PURE__ */ (0, react_jsx_runtime.jsx)("section", {
 				className: "ar-section",
 				children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(SwitchRow, {
@@ -799,9 +871,11 @@ function Panel({ t, form, loadCatalog }) {
 					t,
 					onChange: (next) => {
 						form.edit("enabled", next ? "true" : "false");
+						commit();
 					},
 					onReset: () => {
 						form.resetField("enabled");
+						commit();
 					}
 				})
 			}),
@@ -837,6 +911,7 @@ function Panel({ t, form, loadCatalog }) {
 						t,
 						onReset: () => {
 							form.resetField("reasoningEffort");
+							commit();
 						},
 						children: (describedBy) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("select", {
 							id: "plugin-config-auto-review-effort",
@@ -846,6 +921,7 @@ function Panel({ t, form, loadCatalog }) {
 							"aria-describedby": describedBy,
 							onChange: (event) => {
 								form.edit("reasoningEffort", event.target.value);
+								commit();
 							},
 							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
 								value: "",
@@ -876,9 +952,11 @@ function Panel({ t, form, loadCatalog }) {
 						t,
 						onChange: (next) => {
 							form.edit("repair", next ? "true" : "false");
+							commit();
 						},
 						onReset: () => {
 							form.resetField("repair");
+							commit();
 						}
 					}),
 					/* @__PURE__ */ (0, react_jsx_runtime.jsx)(SwitchRow, {
@@ -890,9 +968,11 @@ function Panel({ t, form, loadCatalog }) {
 						t,
 						onChange: (next) => {
 							form.edit("hint", next ? "true" : "false");
+							commit();
 						},
 						onReset: () => {
 							form.resetField("hint");
+							commit();
 						}
 					}),
 					/* @__PURE__ */ (0, react_jsx_runtime.jsx)(ControlField, {
@@ -904,6 +984,7 @@ function Panel({ t, form, loadCatalog }) {
 						t,
 						onReset: () => {
 							form.resetField("retry");
+							commit();
 						},
 						children: (describedBy) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("select", {
 							id: "plugin-config-auto-review-retry",
@@ -913,6 +994,7 @@ function Panel({ t, form, loadCatalog }) {
 							"aria-describedby": describedBy,
 							onChange: (event) => {
 								form.edit("retry", event.target.value);
+								commit();
 							},
 							children: [
 								/* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
@@ -944,6 +1026,7 @@ function Panel({ t, form, loadCatalog }) {
 						t,
 						onReset: () => {
 							form.resetField("fallback");
+							commit();
 						},
 						children: (describedBy) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("select", {
 							id: "plugin-config-auto-review-fallback",
@@ -953,6 +1036,7 @@ function Panel({ t, form, loadCatalog }) {
 							"aria-describedby": describedBy,
 							onChange: (event) => {
 								form.edit("fallback", event.target.value);
+								commit();
 							},
 							children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
 								value: "deny",
@@ -981,30 +1065,36 @@ function Panel({ t, form, loadCatalog }) {
 					t,
 					onChange: (next) => {
 						form.edit("askReason", next ? "true" : "false");
+						commit();
 					},
 					onReset: () => {
 						form.resetField("askReason");
+						commit();
 					}
 				})]
-			})
+			}),
+			state.writable ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+				className: "ar-footer",
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+					className: state.failed ? "ar-status ar-status-failed" : "ar-status",
+					role: state.failed || state.saving ? "status" : void 0,
+					children: state.failed ? t("saveFailed") : state.saving ? t("saving") : t("autoSave")
+				}), state.failed ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.Button, {
+					variant: "outline",
+					size: "sm",
+					onClick: commit,
+					children: t("retrySave")
+				}) : null]
+			}) : null
 		]
 	}) });
 }
-/** The state a card without a served namespace shows: the native form's own unavailable line. */
+/** The state a card without a served namespace shows: the unavailable line. */
 function Unavailable({ t }) {
-	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Scoped, { children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(_deepseek_ai_dsh_client_ui_primitives.SettingsForm, {
-		labels: formLabels(t),
-		state: {
-			available: false,
-			writable: false,
-			dirty: false,
-			invalid: false,
-			saving: false,
-			failed: false
-		},
-		onSave: () => {},
-		onDiscard: () => {},
-		children: null
+	return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Scoped, { children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+		className: "ar-frame-notice",
+		role: "status",
+		children: t("unavailable")
 	}) });
 }
 /** Resolve the injected `remote.session` gateway. */

@@ -1,16 +1,18 @@
 /**
- * Settings card for Auto review, rendered as a native Plugins form.
+ * Settings card for Auto review, rendered as a page on the bundle's Plugins
+ * page.
  *
- * The card is one page on the bundle's Plugins page, between the bundle's
- * description and its rows, so it draws no title or introduction of its own:
- * the shipped form frame supplies the save, the read-only notice, and the
- * unavailable state, and the controls below are the shipped components
- * (`SettingsForm`, `Switch`, `Tag`, `Button`) plus the row's own select and text
- * input, styled to the shipped field geometry. The only copy the page relies on
+ * The card draws no title or introduction of its own: the Plugins page prints
+ * the bundle's name and description above it. Its controls are the shipped
+ * components (`Switch`, `Tag`, `Button`) plus the row's own select and text
+ * input, styled to the shipped field geometry, and the footer reports the
+ * auto-save instead of offering a save button.
  *
- * Edits are staged and written by the form's one save, matching every shipped
- * card; the model list comes from the Host catalog over the `remote.session`
- * gateway, and without it the same rows fall back to text inputs.
+ * A change settles immediately: switches, selects, and resets commit as soon as
+ * the control reports them, and a text draft commits when the control is left,
+ * on Enter, or when the page is left. The model list comes from the Host
+ * catalog over the `remote.session` gateway, and without it the same rows fall
+ * back to text inputs.
  *
  * @module dsh-auto-review-model-select/client
  */
@@ -19,10 +21,8 @@ import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactEle
 
 import {
   Button,
-  SettingsForm,
   Switch,
   Tag,
-  type SettingsFormLabels,
 } from '@deepseek-ai/dsh-client-ui-primitives';
 
 import { ReviewSettingsForm, type FieldState } from './form.ts';
@@ -68,10 +68,11 @@ const en: Record<string, string> = {
   askReason: 'Ask me why after I reject',
   askReasonHint:
     'A rejection can only say no, so the model would guess your intent. After it, one short question puts your reason into the model’s next step. The question never times out: skip it to settle the rejection at once.',
-  save: 'Save',
   saving: 'Saving…',
   saveFailed: 'The Host did not accept that change.',
-  readOnly: 'This profile stores settings read-only, so nothing here can be saved.',
+  retrySave: 'Retry',
+  autoSave: 'Changes save automatically; text fields save when you leave them.',
+  readOnly: 'This profile stores settings read-only, so changes cannot be saved here.',
   unavailable: 'This profile has no editable configuration for this entry.',
   overridden: 'Customized',
   reset: 'Reset',
@@ -111,10 +112,11 @@ const zh: Record<string, string> = {
   askReason: '我拒绝后，问一句为什么',
   askReasonHint:
     '审批只能答“允许/拒绝”，模型只能猜你的意图。拒绝后补一句理由，它就会进入模型下一步的上下文；提问不设时限，不想写就点「跳过」。',
-  save: '保存',
   saving: '正在保存…',
   saveFailed: 'Host 没有接受这次修改。',
-  readOnly: '当前 profile 以只读方式保存设置，这里的内容无法保存。',
+  retrySave: '重试',
+  autoSave: '改动自动保存；文本框在离开输入框时写入。',
+  readOnly: '当前 profile 以只读方式保存设置，这里的修改无法写入。',
   unavailable: '当前 profile 没有这份插件的可编辑配置。',
   overridden: '已自定义',
   reset: '恢复默认',
@@ -184,17 +186,6 @@ interface PanelProps {
   form: ReviewSettingsForm;
   /** Read the Host model catalog; undefined when this page has no session gateway. */
   loadCatalog: () => Promise<CatalogResult | undefined>;
-}
-
-/** The frame's copy, from the card's own dictionary. */
-function formLabels(t: Translate): SettingsFormLabels {
-  return {
-    unavailable: t('unavailable'),
-    readOnly: t('readOnly'),
-    saveFailed: t('saveFailed'),
-    save: t('save'),
-    saving: t('saving'),
-  };
 }
 
 /** The attribute object that scopes the card's stylesheet. */
@@ -296,7 +287,7 @@ function SwitchRow(props: {
 
 /**
  * Render the settings page.
- * @param props - the translator, the staged form, and the catalog read.
+ * @param props - the translator, the auto-saving form, and the catalog read.
  * @returns the page's form.
  */
 function Panel({ t, form, loadCatalog }: PanelProps): ReactElement {
@@ -334,10 +325,19 @@ function Panel({ t, form, loadCatalog }: PanelProps): ReactElement {
     };
   }, [attempt, loadCatalog]);
 
-  const disabled = !state.writable || state.saving;
+  // A text draft is staged while it is typed and committed on blur or Enter;
+  // leaving the page must not strand it, so the card writes whatever remains.
+  // The route check survives this cleanup: a write already crossing the wire
+  // can still need it, and the form drops it once that run ends.
+  useEffect(() => () => {
+    void form.commit();
+    form.detach();
+  }, [form]);
+
+  const disabled = !state.writable;
   const groups = catalog?.groups ?? [];
-  // The controls show the value the save writes: drafts are trimmed the same way
-  // `plan()` trims them, so a typed space cannot make a served model look
+  // The controls show the value the commit writes: drafts are trimmed the same
+  // way `plan()` trims them, so a typed space cannot make a served model look
   // unknown at compare time.
   const provider = state.provider.text.trim();
   const model = state.model.text.trim();
@@ -346,6 +346,8 @@ function Panel({ t, form, loadCatalog }: PanelProps): ReactElement {
   const selectedModel = group?.models.find((candidate) => candidate.id === model);
   const efforts = selectedModel?.reasoning?.efforts ?? [];
   const catalogUnavailable = catalog === null;
+  /** Write whatever the controls have staged. */
+  const commit = (): void => { void form.commit(); };
   /**
    * Stage the clears a route change implies: a model the provider does not
    * serve falls back to the main model, and an effort the chosen model does
@@ -374,36 +376,44 @@ function Panel({ t, form, loadCatalog }: PanelProps): ReactElement {
   const chooseProvider = (next: string): void => {
     form.edit('provider', next);
     settleRoute(next, form.getSnapshot().model.text);
+    commit();
   };
 
   const resetProvider = (): void => {
     form.resetField('provider');
     const after = form.getSnapshot();
     settleRoute(after.provider.text, after.model.text);
+    commit();
   };
 
   const chooseModel = (next: string): void => {
     form.edit('model', next);
     settleRoute(form.getSnapshot().provider.text, next);
+    commit();
   };
 
   const resetModel = (): void => {
     form.resetField('model');
     const after = form.getSnapshot();
     settleRoute(after.provider.text, after.model.text);
+    commit();
   };
 
-  // A save re-runs the route check against the values the Host holds now, so a
-  // concurrent write cannot leave the staged provider with a model it cannot
+  // A commit re-runs the route check against the values the Host holds now, so
+  // a concurrent write cannot leave the staged provider with a model it cannot
   // serve. The closure is refreshed after every render to read the current
-  // catalog.
+  // catalog, and it is not cleared here: an unmount can leave a commit running
+  // that still needs it.
   useEffect(() => {
-    form.beforeSave = () => {
+    form.setBeforeCommit(() => {
       const current = form.getSnapshot();
       settleRoute(current.provider.text, current.model.text);
-    };
-    return () => { form.beforeSave = undefined; };
+    });
   });
+
+  // Hooks run before this line, so a namespace that stops being served does not
+  // change the hook order when it comes back.
+  if (!state.available) return <Unavailable t={t} />;
 
   const providerField = (
     <ControlField
@@ -417,6 +427,8 @@ function Panel({ t, form, loadCatalog }: PanelProps): ReactElement {
             value={state.provider.text} placeholder={t('providerPlaceholder')} disabled={disabled}
             aria-describedby={describedBy}
             onChange={(event) => { form.edit('provider', event.target.value); }}
+            onBlur={() => { commit(); }}
+            onKeyDown={(event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) commit(); }}
           />
         )
         : (
@@ -446,7 +458,9 @@ function Panel({ t, form, loadCatalog }: PanelProps): ReactElement {
             id="plugin-config-auto-review-model" className="ar-input" type="text"
             value={state.model.text} placeholder={t('modelPlaceholder')}
             disabled={disabled || provider === ''} aria-describedby={describedBy}
-            onChange={(event) => { chooseModel(event.target.value); }}
+            onChange={(event) => { form.edit('model', event.target.value); }}
+            onBlur={() => { commit(); }}
+            onKeyDown={(event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) commit(); }}
           />
         )
         : (
@@ -467,13 +481,14 @@ function Panel({ t, form, loadCatalog }: PanelProps): ReactElement {
 
   return (
     <Scoped>
-      <SettingsForm labels={formLabels(t)} state={state} onSave={() => { void form.save(); }} onDiscard={() => { form.discard(); }}>
+      <div className="ar-form">
+        {state.writable ? null : <p className="ar-frame-notice" role="status">{t('readOnly')}</p>}
         <section className="ar-section">
           <SwitchRow
             label={t('enabled')} hint={t('enabledHint')} checked={state.enabled.text !== 'false'}
             state={state.enabled} disabled={disabled} t={t}
-            onChange={(next) => { form.edit('enabled', next ? 'true' : 'false'); }}
-            onReset={() => { form.resetField('enabled'); }}
+            onChange={(next) => { form.edit('enabled', next ? 'true' : 'false'); commit(); }}
+            onReset={() => { form.resetField('enabled'); commit(); }}
           />
         </section>
         <section className="ar-section" aria-labelledby={sectionModelId}>
@@ -491,13 +506,13 @@ function Panel({ t, form, loadCatalog }: PanelProps): ReactElement {
           {efforts.length === 0 ? null : (
             <ControlField
               id="plugin-config-auto-review-effort" label={t('effort')} hint={t('effortHint')} state={state.reasoningEffort}
-              disabled={disabled} t={t} onReset={() => { form.resetField('reasoningEffort'); }}
+              disabled={disabled} t={t} onReset={() => { form.resetField('reasoningEffort'); commit(); }}
             >
               {describedBy => (
                 <select
                   id="plugin-config-auto-review-effort" className="ar-select" value={effortText}
                   disabled={disabled} aria-describedby={describedBy}
-                  onChange={(event) => { form.edit('reasoningEffort', event.target.value); }}
+                  onChange={(event) => { form.edit('reasoningEffort', event.target.value); commit(); }}
                 >
                   <option value="">{t('effortDefault')}</option>
                   {efforts.map(candidate => (
@@ -514,24 +529,24 @@ function Panel({ t, form, loadCatalog }: PanelProps): ReactElement {
           <SwitchRow
             label={t('repair')} hint={t('repairHint')} checked={state.repair.text !== 'false'}
             state={state.repair} disabled={disabled} t={t}
-            onChange={(next) => { form.edit('repair', next ? 'true' : 'false'); }}
-            onReset={() => { form.resetField('repair'); }}
+            onChange={(next) => { form.edit('repair', next ? 'true' : 'false'); commit(); }}
+            onReset={() => { form.resetField('repair'); commit(); }}
           />
           <SwitchRow
             label={t('hint')} hint={t('hintHint')} checked={state.hint.text !== 'false'}
             state={state.hint} disabled={disabled} t={t}
-            onChange={(next) => { form.edit('hint', next ? 'true' : 'false'); }}
-            onReset={() => { form.resetField('hint'); }}
+            onChange={(next) => { form.edit('hint', next ? 'true' : 'false'); commit(); }}
+            onReset={() => { form.resetField('hint'); commit(); }}
           />
           <ControlField
             id="plugin-config-auto-review-retry" label={t('retry')} hint={t('retryHint')} state={state.retry}
-            disabled={disabled} t={t} onReset={() => { form.resetField('retry'); }}
+            disabled={disabled} t={t} onReset={() => { form.resetField('retry'); commit(); }}
           >
             {describedBy => (
               <select
                 id="plugin-config-auto-review-retry" className="ar-select" value={state.retry.text} disabled={disabled}
                 aria-describedby={describedBy}
-                onChange={(event) => { form.edit('retry', event.target.value); }}
+                onChange={(event) => { form.edit('retry', event.target.value); commit(); }}
               >
                 <option value="0">{t('retryNone')}</option>
                 <option value="1">{t('retryOnce')}</option>
@@ -544,13 +559,13 @@ function Panel({ t, form, loadCatalog }: PanelProps): ReactElement {
           </ControlField>
           <ControlField
             id="plugin-config-auto-review-fallback" label={t('fallback')} hint={t('fallbackHint')} state={state.fallback}
-            disabled={disabled} t={t} onReset={() => { form.resetField('fallback'); }}
+            disabled={disabled} t={t} onReset={() => { form.resetField('fallback'); commit(); }}
           >
             {describedBy => (
               <select
                 id="plugin-config-auto-review-fallback" className="ar-select" value={state.fallback.text}
                 disabled={disabled} aria-describedby={describedBy}
-                onChange={(event) => { form.edit('fallback', event.target.value); }}
+                onChange={(event) => { form.edit('fallback', event.target.value); commit(); }}
               >
                 <option value="deny">{t('fallbackDeny')}</option>
                 <option value="fail">{t('fallbackFail')}</option>
@@ -564,28 +579,36 @@ function Panel({ t, form, loadCatalog }: PanelProps): ReactElement {
           <SwitchRow
             label={t('askReason')} hint={t('askReasonHint')} checked={state.askReason.text !== 'false'}
             state={state.askReason} disabled={disabled} t={t}
-            onChange={(next) => { form.edit('askReason', next ? 'true' : 'false'); }}
-            onReset={() => { form.resetField('askReason'); }}
+            onChange={(next) => { form.edit('askReason', next ? 'true' : 'false'); commit(); }}
+            onReset={() => { form.resetField('askReason'); commit(); }}
           />
         </section>
 
-      </SettingsForm>
+        {state.writable
+          ? (
+            <div className="ar-footer">
+              <p
+                className={state.failed ? 'ar-status ar-status-failed' : 'ar-status'}
+                role={state.failed || state.saving ? 'status' : undefined}
+              >
+                {state.failed ? t('saveFailed') : state.saving ? t('saving') : t('autoSave')}
+              </p>
+              {state.failed
+                ? <Button variant="outline" size="sm" onClick={commit}>{t('retrySave')}</Button>
+                : null}
+            </div>
+          )
+          : null}
+      </div>
     </Scoped>
   );
 }
 
-/** The state a card without a served namespace shows: the native form's own unavailable line. */
+/** The state a card without a served namespace shows: the unavailable line. */
 function Unavailable({ t }: { t: Translate }): ReactElement {
   return (
     <Scoped>
-      <SettingsForm
-        labels={formLabels(t)}
-        state={{ available: false, writable: false, dirty: false, invalid: false, saving: false, failed: false }}
-        onSave={() => {}}
-        onDiscard={() => {}}
-      >
-        {null}
-      </SettingsForm>
+      <p className="ar-frame-notice" role="status">{t('unavailable')}</p>
     </Scoped>
   );
 }
@@ -617,7 +640,7 @@ export function apply(ctx: ClientContext): void {
   const fallback = ctx.locale.bind(NS);
   let cached: ReviewSettingsForm | undefined;
 
-  // The staged form outlives a visit to the page, so its subscription is
+  // The form outlives a visit to the page, so its subscription is
   // released with the plugin rather than with the card.
   ctx.effect(() => () => { cached?.dispose(); }, 'auto-review-model-select: settings form');
 
