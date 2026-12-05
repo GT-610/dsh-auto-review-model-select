@@ -389,7 +389,7 @@ test('writes an edit made while another is crossing the wire', async () => {
 
   assert.equal(form.mutates.length, 2, 'the queued edit is written after the first lands');
   assert.deepEqual(opsOf(form.mutates[1].ops), [{ op: 'set', path: ['enabled'], value: false }]);
-  assert.equal(form.mutates[1].at, undefined, 'the queued edit fences at the latest revision');
+  assert.equal(form.mutates[1].at, 5, 'the queued edit fences at the revision it read');
   assert.equal(switchByLabel(tree, 't:enabled').props['aria-checked'], false);
 });
 
@@ -421,11 +421,11 @@ test('keeps a refused write staged and retries it', async () => {
   await click(switchByLabel(tree, 't:repair'));
   assert.match(textOf(tree.toJSON()), /t:saveFailed/);
   assert.equal(switchByLabel(tree, 't:repair').props['aria-checked'], false, 'the draft survives a refusal');
-  assert.equal(opsOf(form.mutates)[0].at, 4, 'the first attempt fences at the revision the draft started from');
+  assert.equal(opsOf(form.mutates)[0].at, 4, 'the first attempt fences at the revision it read');
 
   await click(buttonByText(tree, 't:retrySave'));
 
-  assert.equal(opsOf(form.mutates)[1].at, undefined, 'the retry fences at the latest revision');
+  assert.equal(opsOf(form.mutates)[1].at, 4, 'the retry re-reads the current revision');
   assert.equal(textOf(tree.toJSON()).includes('t:saveFailed'), false);
   assert.equal(switchByLabel(tree, 't:repair').props['aria-checked'], false);
   assert.equal(buttonByText(tree, 't:retrySave'), undefined, 'a landed retry removes the retry');
@@ -682,6 +682,7 @@ test('keeps the route check for a queued write after the page is left', async ()
     { op: 'set', path: ['provider'], value: 'prov-b' },
     { op: 'set', path: ['model'], value: '' },
   ], 'the queued round still clears a model the new provider cannot serve');
+  assert.equal(form.mutates[1].at, 6, 'the queued round fences at the revision it read');
 });
 
 test('reports the write in flight and settles back to the hint', async () => {

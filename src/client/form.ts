@@ -173,7 +173,6 @@ export class ReviewSettingsForm {
   private readonly drafts = new Map<FieldName, Draft>();
   private readonly listeners = new Set<() => void>();
   private readonly unsubscribe: () => void;
-  private revisionAtStaging: number | undefined;
   private saving = false;
   private pending = false;
   private failed = false;
@@ -256,7 +255,6 @@ export class ReviewSettingsForm {
    * @param text - the draft the control now shows.
    */
   edit(field: FieldName, text: string): void {
-    this.revisionAtStaging ??= this.scope.getSnapshot().revision;
     this.drafts.set(field, { text, clear: false });
     this.publish();
   }
@@ -267,7 +265,6 @@ export class ReviewSettingsForm {
    */
   resetField(field: FieldName): void {
     const snapshot = this.scope.getSnapshot();
-    this.revisionAtStaging ??= snapshot.revision;
     // The control shows the value it re-inherits, which is what the reader sees
     // after the commit; the draft itself says the write is a clear.
     this.drafts.set(field, { text: SPECS[field].format(read(snapshot.base, field)), clear: true });
@@ -283,10 +280,15 @@ export class ReviewSettingsForm {
    * only when the control has not staged a newer text meanwhile, so a fast
    * second edit survives instead of disappearing for a round trip.
    *
-   * A write the Host refuses keeps its drafts and says so; the retry fences at
-   * the latest revision rather than the one the drafts were staged against — a
-   * stale fence would refuse every retry. Only the fields the reader staged are
-   * written, so a concurrent change to another field is untouched.
+   * A write the Host refuses keeps its drafts and says so; the next attempt
+   * reads the then-current revision rather than reusing the refused one, so a
+   * stale fence cannot refuse every retry. Only the fields the reader staged
+   * are written, so a concurrent change to another field is untouched.
+   *
+   * Every round fences at the revision it read before planning, including a
+   * round queued behind an in-flight write: the route check and the write then
+   * cover the same configuration, and a change another client makes after that
+   * read is refused instead of being overwritten.
    *
    * The route check runs here, against the configuration the Host holds now: a
    * concurrent write may have made a staged provider and the current model
@@ -305,6 +307,9 @@ export class ReviewSettingsForm {
     try {
       do {
         this.pending = false;
+        // The revision this round plans against. Read before the route check,
+        // which settles the drafts from this same configuration.
+        const revision = this.scope.getSnapshot().revision;
         // Only a commit that changes the route needs the check: writing another
         // field must not rewrite a pair the reader never touched.
         if (ROUTE_FIELDS.some(field => this.drafts.has(field))) this.beforeCommit?.();
@@ -320,26 +325,21 @@ export class ReviewSettingsForm {
           for (const [field, draft] of covered) {
             if (this.drafts.get(field) === draft) this.drafts.delete(field);
           }
-          this.revisionAtStaging = undefined;
           break;
         }
         let landed = false;
         try {
-          landed = await this.scope.mutate(ops, this.revisionAtStaging);
+          landed = await this.scope.mutate(ops, revision);
         } catch {
           landed = false;
         }
         if (!landed) {
           this.failed = true;
-          // A refused write must not pin the retry to a revision the Host has
-          // already moved past.
-          this.revisionAtStaging = undefined;
           break;
         }
         for (const [field, draft] of covered) {
           if (this.drafts.get(field) === draft) this.drafts.delete(field);
         }
-        this.revisionAtStaging = undefined;
       } while (this.pending);
     } finally {
       this.saving = false;

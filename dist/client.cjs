@@ -108,7 +108,6 @@ var ReviewSettingsForm = class {
 	drafts = /* @__PURE__ */ new Map();
 	listeners = /* @__PURE__ */ new Set();
 	unsubscribe;
-	revisionAtStaging;
 	saving = false;
 	pending = false;
 	failed = false;
@@ -187,7 +186,6 @@ var ReviewSettingsForm = class {
 	* @param text - the draft the control now shows.
 	*/
 	edit(field, text) {
-		this.revisionAtStaging ??= this.scope.getSnapshot().revision;
 		this.drafts.set(field, {
 			text,
 			clear: false
@@ -200,7 +198,6 @@ var ReviewSettingsForm = class {
 	*/
 	resetField(field) {
 		const snapshot = this.scope.getSnapshot();
-		this.revisionAtStaging ??= snapshot.revision;
 		this.drafts.set(field, {
 			text: SPECS[field].format(read(snapshot.base, field)),
 			clear: true
@@ -216,10 +213,15 @@ var ReviewSettingsForm = class {
 	* only when the control has not staged a newer text meanwhile, so a fast
 	* second edit survives instead of disappearing for a round trip.
 	*
-	* A write the Host refuses keeps its drafts and says so; the retry fences at
-	* the latest revision rather than the one the drafts were staged against — a
-	* stale fence would refuse every retry. Only the fields the reader staged are
-	* written, so a concurrent change to another field is untouched.
+	* A write the Host refuses keeps its drafts and says so; the next attempt
+	* reads the then-current revision rather than reusing the refused one, so a
+	* stale fence cannot refuse every retry. Only the fields the reader staged
+	* are written, so a concurrent change to another field is untouched.
+	*
+	* Every round fences at the revision it read before planning, including a
+	* round queued behind an in-flight write: the route check and the write then
+	* cover the same configuration, and a change another client makes after that
+	* read is refused instead of being overwritten.
 	*
 	* The route check runs here, against the configuration the Host holds now: a
 	* concurrent write may have made a staged provider and the current model
@@ -238,28 +240,26 @@ var ReviewSettingsForm = class {
 		try {
 			do {
 				this.pending = false;
+				const revision = this.scope.getSnapshot().revision;
 				if (ROUTE_FIELDS.some((field) => this.drafts.has(field))) this.beforeCommit?.();
 				const covered = new Map(this.drafts);
 				const ops = this.plan();
 				if (ops === void 0) break;
 				if (ops.length === 0) {
 					for (const [field, draft] of covered) if (this.drafts.get(field) === draft) this.drafts.delete(field);
-					this.revisionAtStaging = void 0;
 					break;
 				}
 				let landed = false;
 				try {
-					landed = await this.scope.mutate(ops, this.revisionAtStaging);
+					landed = await this.scope.mutate(ops, revision);
 				} catch {
 					landed = false;
 				}
 				if (!landed) {
 					this.failed = true;
-					this.revisionAtStaging = void 0;
 					break;
 				}
 				for (const [field, draft] of covered) if (this.drafts.get(field) === draft) this.drafts.delete(field);
-				this.revisionAtStaging = void 0;
 			} while (this.pending);
 		} finally {
 			this.saving = false;
