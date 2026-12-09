@@ -53,7 +53,22 @@ export const STYLES = `
 [${SCOPE}] .ar-hint { grid-column: 2; margin: 0; font-size: 12px; line-height: 1.5; color: var(--dsw-alias-label-tertiary); }
 
 /* Select and text input share the shipped field geometry; only the picker's
-   arrow and padding differ. */
+   arrow and padding differ.
+
+   The select's fill must stay opaque in every state, including hover. Chromium
+   renders a menu list's open list in a separate popup document and copies the
+   owner's computed background-color into it: internal_popup_menu.cc serializes
+   it as baseStyle.backgroundColor, and list_picker.js assigns it to the popup's
+   own select element. The popup body is white (picker_common.css) and the popup
+   is forced into the owner's color-scheme, so a translucent fill blends with
+   that white while the text stays light. A hover tint of
+   --dsw-alias-interactive-bg-hover (8% white in the dark palette) is enough to
+   turn the list white-on-white, and because opening a menu list means pointing
+   at it, the list was always opened in that state. macOS is unaffected because
+   it opens the native AppKit menu instead of this popup
+   (WebView::ApplyWebPreferences enables external popups on mac only), which is
+   why one build looked correct there. The shipped select.input sets no hover
+   fill either; the pointer cursor is the whole affordance. */
 [${SCOPE}] .ar-select,
 [${SCOPE}] .ar-input {
   box-sizing: border-box;
@@ -83,9 +98,6 @@ export const STYLES = `
 [${SCOPE}] .ar-input:focus-visible { outline: none; border-color: var(--dsw-alias-state-business-primary); }
 [${SCOPE}] .ar-select:disabled,
 [${SCOPE}] .ar-input:disabled { color: var(--dsw-alias-label-tertiary); cursor: default; }
-@media (hover: hover) {
-  [${SCOPE}] .ar-select:hover:not(:disabled) { background-color: var(--dsw-alias-interactive-bg-hover); }
-}
 
 /* A switch row: the copy on the left, the control on the right. */
 [${SCOPE}] .ar-row { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 10px 0; }
