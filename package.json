@@ -1,6 +1,6 @@
 {
   "name": "dsh-auto-review-model-select",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Route DeepSeek Harness Auto review to a chosen model, normalize its decision output, and let a rejection carry a reason.",
   "keywords": [
     "dsh",
