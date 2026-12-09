@@ -19,6 +19,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A write the Host refuses keeps the control's draft and shows a **Retry**
   beside the failure instead of leaving the reader to edit the field again.
 
+### Fixed
+
+- The provider, model, effort, retry, and fallback dropdowns are readable on
+  Windows again. Chromium copies a menu list's computed background-color into
+  the separate document it renders the open list in, and that document has a
+  white body; the picker's hover tint (`--dsw-alias-interactive-bg-hover`, 8%
+  white in the dark palette) was translucent, so the copied fill composited to
+  white and left the light option text at a 1.05:1 contrast ratio. Opening a
+  list means pointing at it, so every list opened in that state. The picker now
+  keeps its opaque fill in every state, as the shipped `select.input` does.
+  macOS never showed the bug because it opens the native AppKit menu instead of
+  this popup; Linux behaved like Windows.
+
 ## [0.3.0] - 2026-12-03
 
 ### Changed

@@ -895,3 +895,60 @@ test('matches an untrimmed model draft to the catalog it writes as', async () =>
     { ops: [{ op: 'set', path: ['model'], value: 'model-b' }], at: 4 },
   ], 'the served model survives the compatibility check');
 });
+
+/**
+ * The card's stylesheet as it reaches the document.
+ *
+ * The rules that decide how a control looks are the ones a browser applies, so
+ * the assertions below read the rendered <style> element rather than the
+ * exported constant: what ships is what the tests check.
+ */
+function stylesheetOf(tree) {
+  const nodes = findAll(tree, (node) => node.type === 'style');
+  assert.equal(nodes.length, 1, 'the card renders its stylesheet once');
+  return String(nodes[0].props.children);
+}
+
+/** Every declaration block whose selector list matches one of these fragments. */
+function rulesFor(css, selector) {
+  const rules = [];
+  const pattern = /([^{}]+)\{([^{}]*)\}/g;
+  let match;
+  while ((match = pattern.exec(css)) !== null) {
+    const selectors = match[1].replace(/\/\*[\s\S]*?\*\//g, '').trim();
+    if (selectors.split(',').some((one) => one.includes(selector))) rules.push(match[2]);
+  }
+  return rules;
+}
+
+test('keeps the select fill opaque so the open list stays readable', async () => {
+  const box = harness(twoProviderCatalog());
+  const plugin = loadPlugin();
+  const tree = await mount(plugin, box);
+  const css = stylesheetOf(tree);
+
+  // Chromium copies the menu list's computed background-color into the popup
+  // document, so a translucent fill there blends with the popup's white body
+  // and leaves the light option text unreadable on Windows and Linux. macOS
+  // opens a native menu instead, which is why only those platforms broke.
+  const fills = rulesFor(css, '.ar-select').filter((body) => /background(-color)?\s*:/.test(body));
+  assert.ok(fills.length > 0, 'the picker declares a fill');
+  for (const body of fills) {
+    const value = body.match(/background(?:-color)?\s*:\s*([^;]+)/)[1].trim();
+    assert.ok(
+      !/rgba\(|color-mix\(|\btransparent\b/.test(value),
+      `a select fill must stay opaque, found: ${value}`,
+    );
+  }
+
+  // The state that actually caused the bug: opening a menu list means pointing
+  // at it, so the hover fill is what the popup copied.
+  for (const body of rulesFor(css, '.ar-select:hover')) {
+    const value = body.match(/background(?:-color)?\s*:\s*([^;]+)/)?.[1];
+    assert.equal(
+      value,
+      undefined,
+      `the picker must not change its fill on hover, found: ${value}`,
+    );
+  }
+});
