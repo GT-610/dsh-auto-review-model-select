@@ -40,7 +40,7 @@ DSH 的 Auto review 是**逐调用**的模型授权门：每次工具调用执�
 
 ## 安装
 
-需要 DSH `>= 0.2.2-rc.1`；构建和测试需要 Node.js `>= 22.19.0`。
+需要 DSH `>= 0.2.2-rc.5`（兼容性核对至 `0.3.0-rc.2`）；构建和测试需要 Node.js `^24.22.3 || >=26.13.1`。
 
 从 npm 安装：
 
@@ -101,6 +101,8 @@ New-Item -ItemType SymbolicLink -Path "$env:USERPROFILE\.dsh\profiles\<profile>\
 | `askReason` | `true` | 你拒绝一次工具调用后，是否追问一句理由 |
 
 `provider` 和 `model` 要一起填写：只填其中一个时按「跟随主模型」处理，不会只换一半。
+
+设置页的候选列表来自 DSH 的模型目录：`0.2.3-alpha.3` 起读 `models.catalog`，`0.2.2-rc.5` 读 `session.modelCatalog`，同一个构建两者都认；都没有时（例如没有 LLM 注册表的 profile）这三个字段退回文本框手填。
 
 也可以直接写在 `cordis.patch.yml` 的插件行里；设置页改的是同一份配置。
 

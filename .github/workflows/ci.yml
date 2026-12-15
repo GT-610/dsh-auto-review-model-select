@@ -23,7 +23,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           # The floor `engines.node` names, so a regression below it fails here.
-          node-version: 22.19.0
+          node-version: 24.22.3
           cache: pnpm
 
       - name: Install
