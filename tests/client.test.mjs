@@ -114,7 +114,7 @@ function configForm(options = {}) {
 
 /** Build the Client context and record what the plugin does with it. */
 function harness(options = {}) {
-  const { remote, noForm = false, form } = options;
+  const { remote, models, noForm = false, form } = options;
   const records = [];
   const registered = [];
   const cleanups = [];
@@ -132,6 +132,9 @@ function harness(options = {}) {
           },
         };
       }
+      // `remote.models` is the namespace 0.2.3-alpha.3 introduced; `remote.session`
+      // is the one this plugin used before it existed.
+      if (name === 'remote.models') return models;
       if (name === 'remote.session') return remote;
       return undefined;
     },
@@ -507,6 +510,68 @@ test('offers the Host catalog as provider, model, and effort selects', async () 
   );
   await change(effort, 'high');
   assert.deepEqual(opsOf(form.mutates[0].ops), [{ op: 'set', path: ['reasoningEffort'], value: 'high' }]);
+});
+
+test('reads the catalog from the models Remote that replaced the Session one', async () => {
+  const plugin = loadPlugin();
+  const tree = await mount(plugin, harness({
+    models: {
+      catalog: async () => ({
+        ok: true,
+        value: {
+          groups: [{
+            id: 'prov-a',
+            name: 'Provider A',
+            models: [{ id: 'model-a', name: 'Model A' }],
+          }],
+        },
+      }),
+    },
+  }));
+
+  const provider = selectById(tree, 'plugin-config-auto-review-provider');
+  assert.deepEqual(
+    provider.findAll((node) => node.type === 'option').map((node) => node.props.value),
+    ['', 'prov-a'],
+  );
+  assert.equal(inputById(tree, 'plugin-config-auto-review-provider'), undefined, 'the text fallback is gone');
+});
+
+test('prefers the models Remote and never asks the retired one', async () => {
+  const plugin = loadPlugin();
+  let legacyReads = 0;
+  const tree = await mount(plugin, harness({
+    models: {
+      catalog: async () => ({
+        ok: true,
+        value: { groups: [{ id: 'prov-new', name: 'New', models: [{ id: 'model-new', name: 'New model' }] }] },
+      }),
+    },
+    remote: {
+      modelCatalog: async () => {
+        legacyReads += 1;
+        return {
+          ok: true,
+          value: { groups: [{ id: 'prov-old', name: 'Old', models: [{ id: 'model-old', name: 'Old model' }] }] },
+        };
+      },
+    },
+  }));
+
+  const provider = selectById(tree, 'plugin-config-auto-review-provider');
+  assert.deepEqual(
+    provider.findAll((node) => node.type === 'option').map((node) => node.props.value),
+    ['', 'prov-new'],
+  );
+  assert.equal(legacyReads, 0, 'the Session namespace is only a fallback');
+});
+
+test('falls back to text fields when no catalog namespace answers', async () => {
+  const plugin = loadPlugin();
+  const tree = await mount(plugin, harness({ value: { provider: 'prov-a' } }));
+
+  assert.match(textOf(tree.toJSON()), /noCatalog|没有|拿不到/u);
+  assert.equal(inputById(tree, 'plugin-config-auto-review-provider').props.value, 'prov-a');
 });
 
 test('keeps the model select locked until a provider is chosen', async () => {

@@ -465,8 +465,8 @@ const STYLES = `
 * A change settles immediately: switches, selects, and resets commit as soon as
 * the control reports them, and a text draft commits when the control is left,
 * on Enter, or when the page is left. The model list comes from the Host
-* catalog over the `remote.session` gateway, and without it the same rows fall
-* back to text inputs.
+* catalog over the `models` Remote, or the Session one that served it before
+* 0.2.3-alpha.3, and without either the same rows fall back to text inputs.
 *
 * @module dsh-auto-review-model-select/client
 */
@@ -1109,12 +1109,30 @@ function Unavailable({ t }) {
 		children: t("unavailable")
 	}) });
 }
-/** Resolve the injected `remote.session` gateway. */
-function remoteSession(ctx) {
+/**
+* Read the model catalog from whichever Remote namespace still serves it.
+*
+* The current namespace wins when a deployment publishes both, because a build
+* that has `models.catalog` has already retired the Session one. An older
+* release only has `session.modelCatalog`, and a profile with no LLM registry
+* mounts neither, which is what leaves the card on its text fields.
+* @param ctx - the Client plugin context.
+* @returns the catalog envelope, or undefined when no gateway is reachable.
+*/
+async function readCatalog(ctx) {
+	const models = ctx.get("remote.models");
+	if (typeof models?.catalog === "function") return models.catalog();
 	const session = ctx.get("remote.session");
-	return typeof session?.modelCatalog === "function" ? session : void 0;
+	if (typeof session?.modelCatalog === "function") return session.modelCatalog();
 }
-/** Register the card when the plugin loads. */
+/**
+* Register the card when the plugin loads.
+*
+* `remote.session` stays in the list because the releases this manifest allows
+* all mount it; `remote.models` is deliberately absent, since a release that
+* predates the namespace would never let the plugin activate. The reader above
+* resolves it by name instead, at the moment the card asks for the catalog.
+*/
 const inject = [
 	"slots",
 	"locale",
@@ -1147,8 +1165,8 @@ function apply(ctx) {
 		cached = new ReviewSettingsForm(service.get(NS));
 		return cached;
 	};
-	/** Read the model catalog through the page's session gateway. */
-	const loadCatalog = async () => remoteSession(ctx)?.modelCatalog();
+	/** Read the model catalog through whichever Remote namespace serves it. */
+	const loadCatalog = () => readCatalog(ctx);
 	const Card = (props) => {
 		const t = props.t ?? fallback;
 		const form = settings();

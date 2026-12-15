@@ -6,7 +6,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+
+- The settings card reads DSH's model catalog from whichever Remote namespace
+  serves it: `models.catalog` from DSH `0.2.3-alpha.3` on, and
+  `session.modelCatalog` on `0.2.2-rc.5`. One build therefore lists providers
+  and models across the whole supported range, and a card with neither gateway
+  still falls back to text fields.
+
+### Fixed
+
+- The provider, model, and effort dropdowns no longer degrade to text inputs on
+  DSH `0.3.0-rc.2`, where the Session Remote stopped publishing `modelCatalog`
+  and the catalog moved to the `models` namespace.
 
 ## [0.3.1] - 2026-12-09
 
