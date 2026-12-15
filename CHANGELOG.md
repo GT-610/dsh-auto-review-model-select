@@ -8,6 +8,32 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 _Nothing yet._
 
+## [0.4.0] - 2026-12-15
+
+### Added
+
+- The settings card reads DSH's model catalog from whichever Remote namespace
+  serves it: `models.catalog` from DSH `0.2.3-alpha.3` on, and
+  `session.modelCatalog` on `0.2.2-rc.5`. One build therefore lists providers
+  and models across the whole supported range, and a card with neither gateway
+  still falls back to text fields.
+
+### Changed
+
+- Requires DSH `>= 0.2.2-rc.5`; `0.2.2-rc.1` through `rc.4` are no longer
+  covered. `0.3.0-rc.2` is the newest release the plugin has been run on.
+- Building and testing need Node.js `^24.22.3 || >=26.13.1`, the range DSH
+  `0.3.0-rc.2` itself requires.
+- The client half compiles against React 19 and the `0.2.2-rc.5` form
+  primitives. The React runtime is the shell's — 19 on `0.3.x`, 18 on
+  `0.2.2-rc.5` — so the source stays inside the API both provide.
+
+### Fixed
+
+- The provider, model, and effort dropdowns no longer degrade to text inputs on
+  DSH `0.3.0-rc.2`, where the Session Remote stopped publishing `modelCatalog`
+  and the catalog moved to the `models` namespace.
+
 ## [0.3.1] - 2026-12-09
 
 ### Changed
@@ -214,7 +240,8 @@ _Nothing yet._
 - The plugin changes only the review request. The main model, the Auto sandbox
   and the approval semantics are untouched.
 
-[Unreleased]: https://github.com/GT-610/dsh-auto-review-model-select/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/GT-610/dsh-auto-review-model-select/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/GT-610/dsh-auto-review-model-select/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/GT-610/dsh-auto-review-model-select/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/GT-610/dsh-auto-review-model-select/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/GT-610/dsh-auto-review-model-select/compare/v0.2.0...v0.2.1

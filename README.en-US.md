@@ -40,7 +40,7 @@ The question has **no deadline**: a reason typed halfway is worth nothing, so on
 
 ## Install
 
-Requires DSH `>= 0.2.2-rc.1`; building and testing need Node.js `>= 22.19.0`.
+Requires DSH `>= 0.2.2-rc.5` (verified on a real `0.3.0-rc.2` install); building and testing need Node.js `^24.22.3 || >=26.13.1`.
 
 Install from npm:
 
@@ -101,6 +101,8 @@ Then run `pnpm dev` (`tsdown --watch`). A Client change takes effect on a page r
 | `askReason` | `true` | Ask one "why?" question after you reject a tool call |
 
 `provider` and `model` must be set together: setting only one follows the main model rather than switching half the route.
+
+The card's candidate list comes from DSH's model catalog: `models.catalog` from `0.2.3-alpha.3` on, and `session.modelCatalog` on `0.2.2-rc.5`, both read by the same build; when neither answers (a profile without an LLM registry, say) those three fields fall back to text inputs.
 
 The same fields can be set on the plugin row in `cordis.patch.yml`; the settings card edits that same configuration.
 

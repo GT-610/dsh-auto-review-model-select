@@ -3,6 +3,35 @@
 Facts that cost real time to rediscover, kept out of the source comments because
 they describe the release machinery rather than the plugin itself.
 
+## Supported DSH window
+
+`engines.dsh` is `>=0.2.2-rc.5`, and `0.3.0-rc.2` is the newest release the
+plugin has been read against and then run on. The floor is where support starts on purpose:
+`0.2.2-rc.1` through `rc.4` are not covered, so a change there needs no
+compatibility shim.
+
+The range is a lower bound rather than a window because of how DSH evaluates it:
+`dsh-app-boot` calls `semver.satisfies(runtimeVersion, range, { includePrerelease:
+true })`, so a range that names a patch release (`^0.3.0-rc.2`) would reject the
+next DSH prerelease and block installation. A floor keeps working until a real
+break arrives, and `engines.dsh` on its own decides: DSH peer ranges are ignored
+when it is present.
+
+One surface moved inside the window and is read by capability, not by version.
+The model catalog moved from `session.modelCatalog` to `models.catalog` in
+`0.2.3-alpha.3`; `src/client/index.tsx` tries `remote.models` first and the
+Session namespace second. Two rules follow from that:
+
+- `remote.models` must stay out of the Client `inject` list. On `0.2.2-rc.5` the
+  service does not exist, and injecting it would keep the plugin from ever
+  activating there. It is resolved by name when the card asks for the catalog.
+- Compile against the floor. The `@deepseek-ai/dsh-client-ui-primitives`
+  devDependency is the `0.2.2-rc.5` copy, whose API the newer release's copy is
+  a superset of for every symbol used; typechecking against the floor is what
+  proves the oldest supported release still builds. The React runtime is the
+  shell's, so the source stays inside the API both React 18 and React 19 have,
+  even though the devDependency and the tests run on 19.
+
 ## Releasing
 
 A release is a version bump, a commit, and a pushed `v<version>` tag; the tag

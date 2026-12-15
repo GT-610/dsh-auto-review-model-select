@@ -1,6 +1,6 @@
 {
   "name": "dsh-auto-review-model-select",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Route DeepSeek Harness Auto review to a chosen model, normalize its decision output, and let a rejection carry a reason.",
   "keywords": [
     "dsh",
@@ -27,8 +27,8 @@
   },
   "packageManager": "pnpm@12.3.4",
   "engines": {
-    "node": ">=22.19.0",
-    "dsh": ">=0.2.2-rc.1"
+    "node": "^24.22.3 || >=26.13.1",
+    "dsh": ">=0.2.2-rc.5"
   },
   "exports": {
     ".": {
@@ -74,13 +74,13 @@
     }
   },
   "devDependencies": {
-    "@deepseek-ai/dsh-client-ui-primitives": "0.2.2-rc.1",
+    "@deepseek-ai/dsh-client-ui-primitives": "0.2.2-rc.5",
     "@deepseek-ai/schemastery": "3.18.4",
-    "@types/node": "^22.15.0",
-    "@types/react": "~18.3.1",
+    "@types/node": "^24.19.5",
+    "@types/react": "~19.3.0",
     "oxlint": "^1.93.0",
-    "react": "^18.3.1",
-    "react-test-renderer": "18.3.1",
+    "react": "^19.3.1",
+    "react-test-renderer": "19.3.1",
     "tsdown": "^0.22.2",
     "typescript": "^6.0.3"
   }
