@@ -40,7 +40,7 @@ The question has **no deadline**: a reason typed halfway is worth nothing, so on
 
 ## Install
 
-Requires DSH `>= 0.2.2-rc.5` (compatibility checked through `0.3.0-rc.2`); building and testing need Node.js `^24.22.3 || >=26.13.1`.
+Requires DSH `>= 0.2.2-rc.5` (verified on a real `0.3.0-rc.2` install); building and testing need Node.js `^24.22.3 || >=26.13.1`.
 
 Install from npm:
 

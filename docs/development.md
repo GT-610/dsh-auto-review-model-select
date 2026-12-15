@@ -6,7 +6,7 @@ they describe the release machinery rather than the plugin itself.
 ## Supported DSH window
 
 `engines.dsh` is `>=0.2.2-rc.5`, and `0.3.0-rc.2` is the newest release the
-plugin has been read against. The floor is where support starts on purpose:
+plugin has been read against and then run on. The floor is where support starts on purpose:
 `0.2.2-rc.1` through `rc.4` are not covered, so a change there needs no
 compatibility shim.
 
