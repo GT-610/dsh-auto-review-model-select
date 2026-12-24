@@ -6,7 +6,32 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-_Nothing yet._
+### Added
+
+- DSH `0.4.0-alpha.1` support from the same source and the same `dist/`. In
+  0.4 Auto review resolves the reviewer route through `auxiliary-model` and
+  prepares the call with `ctx.llm.prepareCall`; the prepared stream still runs
+  the `llm/stream` waterfall with `purpose: 'auto-review'`, so the route rewrite
+  and output repair still apply. The approval event and `userQuestions.ask`
+  request shape are unchanged, and Cordis accepts the `{ prepend: true }`
+  listener option object the plugin already passes. The compat CI job now
+  targets `0.4.0-alpha.1`.
+- `pnpm switch:dsh <version>` rewrites every `@deepseek-ai/dsh-*` dev
+  dependency and moves Cordis to the range the other supported line ships, for
+  the local verification pass the compat job runs.
+
+### Changed
+
+- Supported DSH is `>=0.3.0-rc.5 <0.5.0-0`. The 0.2 line is dropped and the
+  floor is the latest 0.3 release. The dev pins, lockfile, and committed
+  `dist/` are built against `0.3.0-rc.5`.
+- `pnpm-workspace.yaml` keeps the freshly published `0.3.0-rc.5` primitives pin
+  that pnpm 12's default 24-hour release-age gate would reject, so the frozen CI
+  install of the floor accepts it. The compat job lets pnpm add the 0.4 alpha
+  entries itself.
+- The model catalog is read only through `models.catalog`. The
+  `session.modelCatalog` fallback and the `remote.session` Client injection
+  that existed for the 0.2 line are gone.
 
 ## [0.4.0] - 2026-12-15
 

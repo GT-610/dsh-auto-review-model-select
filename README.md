@@ -40,7 +40,7 @@ DSH 的 Auto review 是**逐调用**的模型授权门：每次工具调用执�
 
 ## 安装
 
-需要 DSH `>= 0.2.2-rc.5`（已在 `0.3.0-rc.2` 上实机验证）；构建和测试需要 Node.js `^24.22.3 || >=26.13.1`。
+需要 DSH `0.3.0-rc.5` 或 `0.4.0-alpha.1`；更低版本不再支持，`0.5.0` 起未验证。构建和测试需要 Node.js `^24.22.3 || >=26.13.1`。
 
 从 npm 安装：
 
@@ -100,9 +100,9 @@ New-Item -ItemType SymbolicLink -Path "$env:USERPROFILE\.dsh\profiles\<profile>\
 | `fallback` | `"deny"` | 读不出裁决或审查请求失败时：`deny` 转人工审批，`fail` 让调用失败 |
 | `askReason` | `true` | 你拒绝一次工具调用后，是否追问一句理由 |
 
-`provider` 和 `model` 要一起填写：只填其中一个时按「跟随主模型」处理，不会只换一半。
+`provider` 和 `model` 要一起填写：只填其中一个时按留空处理（不接管路由，DSH 默认跟随主模型），不会只换一半。DSH 0.4 起，DSH 自带的辅助模型设置也可以为自动审查单独选模型；本插件填写的 `provider`/`model` 会在请求层覆盖它。
 
-设置页的候选列表来自 DSH 的模型目录：`0.2.3-alpha.3` 起读 `models.catalog`，`0.2.2-rc.5` 读 `session.modelCatalog`，同一个构建两者都认；都没有时（例如没有 LLM 注册表的 profile）这三个字段退回文本框手填。
+设置页的候选列表来自 DSH 的模型目录 `models.catalog`，受支持的两条线都提供它；拿不到时（例如没有 LLM 注册表的 profile）这三个字段退回文本框手填。
 
 也可以直接写在 `cordis.patch.yml` 的插件行里；设置页改的是同一份配置。
 
@@ -138,6 +138,7 @@ New-Item -ItemType SymbolicLink -Path "$env:USERPROFILE\.dsh\profiles\<profile>\
 pnpm install
 pnpm check   # 类型检查 + 代码检查 + 构建 + 单元测试 + 产物纯净度 + 语言卡片
 pnpm test    # 重新构建客户端产物并跑测试
+pnpm switch:dsh 0.4.0-alpha.1  # 切换开发依赖到另一条 DSH 线
 ```
 
 `dist/` 随仓库提交，CI 会重新构建并比对，产物漂移直接失败。发布流程与产物约定见 [开发说明](docs/development.md)。
@@ -148,6 +149,9 @@ pnpm test    # 重新构建客户端产物并跑测试
 
 ## 兼容性
 
+- **支持策略。** 当前线从最后一个 RC 起算（现在是 `0.3.0-rc.5`，含其后的 0.3 版本），下一线支持到最新构建（现在是 `0.4.0-alpha.1`）；`engines.dsh` 即 `>=0.3.0-rc.5 <0.5.0-0`。下一线出新构建时，把 compat CI 的目标切到它；当前线补出最后一个 RC、再下一线发布 alpha 后，把下限上调一线并删掉旧线的兼容垫片。这样 `next` 通道的用户有整条线的过渡时间，`alpha` 通道的用户升级也不会撞上未验证的破坏性改动。
+- 同一份 `dist/` 支持 DSH `0.3.0-rc.5` 到 `0.4.0-alpha.1`。0.4 的自动审查先经 `auxiliary-model` 解析路由，再用 `prepareCall` 准备请求，但准备好的流仍以 `purpose: 'auto-review'` 经过 `llm/stream`，插件的改道照常生效；审批事件与 `userQuestions.ask` 的请求形状未变。Cordis 的 `:` 服务键是 0.4 才有的写法，0.3 不认识它，所以这里保留两边都接受 `.`（0.4 会规范化为 `remote:models`）。CI 对两条线分别验证。
+- 在 0.4 上，`provider`/`model` 留空时路由仍由 DSH 决定（例如内置 `auxiliary-model-auto-review` 的设置，默认主模型）；填写这一对时以本插件为准。
 - 仅换审查请求的路由与裁决输出，不改变主模型、Auto 沙箱或审批语义。
 - 与 DSH 自带的 `dsh-experimental-auto-review` 配合工作，不替换它。
 - 设置页文案提供 en/zh；其余语言回退英文。

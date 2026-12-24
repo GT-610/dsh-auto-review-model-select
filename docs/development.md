@@ -5,32 +5,48 @@ they describe the release machinery rather than the plugin itself.
 
 ## Supported DSH window
 
-`engines.dsh` is `>=0.2.2-rc.5`, and `0.3.0-rc.2` is the newest release the
-plugin has been read against and then run on. The floor is where support starts on purpose:
-`0.2.2-rc.1` through `rc.4` are not covered, so a change there needs no
-compatibility shim.
+`engines.dsh` is `>=0.3.0-rc.5 <0.5.0-0`: the 0.3 line is covered from its last
+RC, and all 0.4 prereleases are in range; CI pins the newest 0.4 build
+(`0.4.0-alpha.1`). The 0.2 line is dropped, and with it the
+`session.modelCatalog` fallback that existed only for it. The rule is the same
+as in the other GT-610 DSH plugins: the current line from its last RC plus the
+next line up to its newest build. Each new build of the next line re-targets
+the compat CI job; once the current line has its last RC and the line after
+ships its alpha, the floor moves up one line and the old line's shims go.
 
-The range is a lower bound rather than a window because of how DSH evaluates it:
-`dsh-app-boot` calls `semver.satisfies(runtimeVersion, range, { includePrerelease:
-true })`, so a range that names a patch release (`^0.3.0-rc.2`) would reject the
-next DSH prerelease and block installation. A floor keeps working until a real
-break arrives, and `engines.dsh` on its own decides: DSH peer ranges are ignored
-when it is present.
+The range can carry an upper bound because DSH evaluates it with
+`semver.satisfies(runtimeVersion, range, { includePrerelease: true })`: the
+`<0.5.0-0` end excludes every 0.5 prerelease while the floor admits later 0.3
+and 0.4 prereleases. `engines.dsh` on its own decides: DSH peer ranges are
+ignored when it is present.
 
-One surface moved inside the window and is read by capability, not by version.
-The model catalog moved from `session.modelCatalog` to `models.catalog` in
-`0.2.3-alpha.3`; `src/client/index.tsx` tries `remote.models` first and the
-Session namespace second. Two rules follow from that:
+The model catalog comes from `models.catalog`, which every supported release
+serves. `src/client/index.tsx` reads `remote.models` by name rather than
+injecting it, because a profile with no LLM registry mounts no `models` service
+and an unsatisfied injection would stop the card from activating at all. The
+dot-separated service key stays as it is: DSH 0.3's Cordis has no `:`
+separator, while 0.4 still normalizes the old `.` key to `remote:models`.
 
-- `remote.models` must stay out of the Client `inject` list. On `0.2.2-rc.5` the
-  service does not exist, and injecting it would keep the plugin from ever
-  activating there. It is resolved by name when the card asks for the catalog.
-- Compile against the floor. The `@deepseek-ai/dsh-client-ui-primitives`
-  devDependency is the `0.2.2-rc.5` copy, whose API the newer release's copy is
-  a superset of for every symbol used; typechecking against the floor is what
-  proves the oldest supported release still builds. The React runtime is the
-  shell's, so the source stays inside the API both React 18 and React 19 have,
-  even though the devDependency and the tests run on 19.
+Compile against the floor. The `@deepseek-ai/dsh-client-ui-primitives`
+devDependency is the `0.3.0-rc.5` copy; the newer 0.4 copy is a superset for
+every symbol this plugin uses. React is 19 on both lines, so one React API is
+all the source needs; the devDependency and tests use 19.3.1.
+
+### Verifying the next line
+
+`pnpm switch:dsh 0.4.0-alpha.1` rewrites every `@deepseek-ai/dsh-*` dev
+dependency and moves `@deepseek-ai/cordis` to the range that line ships
+(`~4.2.1` on 0.3, `~4.2.2-alpha.3` on 0.4; React is 19.3 on both), then
+`pnpm install --no-frozen-lockfile` and `pnpm check`. The compat CI job does the
+same on every run, pinned to the newest build of the next line.
+
+The 0.4 changes that touch this plugin were read against its source. Auto review
+now resolves the reviewer through `auxiliary-model` and calls
+`ctx.llm.prepareCall`, but the prepared stream still runs the `llm/stream`
+waterfall with `purpose: 'auto-review'`, so the listener's copy-and-redispatch
+still applies. The approval event and `userQuestions.ask` shapes are unchanged,
+`ctx.on` takes the `{ prepend: true }` object both lines accept, and the client
+slot, locale, settings form and baseline module list are unchanged.
 
 ## Releasing
 

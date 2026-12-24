@@ -61,3 +61,53 @@ jobs:
       # marketplace card files are plain JSON that nothing else parses.
       - name: Locale cards parse and agree
         run: pnpm run check:locale
+
+  # The plugin promises the same source and artifact on two DSH releases. The
+  # job above pins the 0.3 line the committed `dist/` is built with; this one
+  # re-targets the same sources at the 0.4 alpha, where Auto review resolves
+  # its model through `auxiliary-model` and prepares the call before the
+  # `llm/stream` waterfall, and Cordis service keys and listener options took
+  # their new forms.
+  compat:
+    name: DSH 0.4.0 channel
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          # Both supported lines run on Node 24; the latest 24.x is what this
+          # branch is exercised on. No artifact comparison happens here, so the
+          # Node version cannot mask a build drift.
+          node-version: 24
+          cache: pnpm
+
+      # Rewrites every `@deepseek-ai/dsh-*` pin. See the script for why the
+      # Cordis peer moves with the line.
+      - name: Target DSH 0.4.0-alpha.1
+        run: node scripts/switch-dsh-version.mjs 0.4.0-alpha.1
+
+      # The lockfile pins the other line, so it is rewritten here rather than
+      # required to match.
+      - name: Install
+        run: pnpm install --no-frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm run typecheck
+
+      - name: Lint
+        run: pnpm run lint
+
+      - name: Test
+        run: pnpm run test
+
+      - name: Build
+        run: pnpm run build
+
+      - name: Client bundle stays on the baseline
+        run: pnpm run check:bundle
+
+      - name: Locale cards parse and agree
+        run: pnpm run check:locale

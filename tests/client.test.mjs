@@ -114,7 +114,7 @@ function configForm(options = {}) {
 
 /** Build the Client context and record what the plugin does with it. */
 function harness(options = {}) {
-  const { remote, models, noForm = false, form } = options;
+  const { models, noForm = false, form } = options;
   const records = [];
   const registered = [];
   const cleanups = [];
@@ -132,10 +132,8 @@ function harness(options = {}) {
           },
         };
       }
-      // `remote.models` is the namespace 0.2.3-alpha.3 introduced; `remote.session`
-      // is the one this plugin used before it existed.
+      // The only Remote the plugin asks for: the model catalog.
       if (name === 'remote.models') return models;
-      if (name === 'remote.session') return remote;
       return undefined;
     },
     effect(execute) {
@@ -185,7 +183,7 @@ function harness(options = {}) {
 /** A two-provider catalog used by the provider-switch tests. */
 function twoProviderCatalog() {
   return {
-    modelCatalog: async () => ({
+    catalog: async () => ({
       ok: true,
       value: {
         groups: [
@@ -292,7 +290,7 @@ function recordsOf(box, kind) {
 test('registers the card under the bundle name with its services', async () => {
   const plugin = loadPlugin();
   assert.ok(Array.isArray(plugin.inject));
-  assert.deepEqual([...plugin.inject], ['slots', 'locale', 'configForms', 'remote.session']);
+  assert.deepEqual([...plugin.inject], ['slots', 'locale', 'configForms']);
 
   const box = harness();
   plugin.apply(box.ctx);
@@ -455,7 +453,7 @@ test('clears the model when the chosen provider does not serve it', async () => 
     user: { provider: 'prov-a', model: 'model-a' },
   });
   const plugin = loadPlugin();
-  const tree = await mount(plugin, harness({ form, remote: twoProviderCatalog() }));
+  const tree = await mount(plugin, harness({ form, models: twoProviderCatalog() }));
 
   await change(selectById(tree, 'plugin-config-auto-review-provider'), 'prov-b');
 
@@ -474,8 +472,8 @@ test('offers the Host catalog as provider, model, and effort selects', async () 
   });
   const tree = await mount(plugin, harness({
     form,
-    remote: {
-      modelCatalog: async () => ({
+    models: {
+      catalog: async () => ({
         ok: true,
         value: {
           groups: [{
@@ -512,7 +510,7 @@ test('offers the Host catalog as provider, model, and effort selects', async () 
   assert.deepEqual(opsOf(form.mutates[0].ops), [{ op: 'set', path: ['reasoningEffort'], value: 'high' }]);
 });
 
-test('reads the catalog from the models Remote that replaced the Session one', async () => {
+test('reads the catalog from the models Remote', async () => {
   const plugin = loadPlugin();
   const tree = await mount(plugin, harness({
     models: {
@@ -537,36 +535,7 @@ test('reads the catalog from the models Remote that replaced the Session one', a
   assert.equal(inputById(tree, 'plugin-config-auto-review-provider'), undefined, 'the text fallback is gone');
 });
 
-test('prefers the models Remote and never asks the retired one', async () => {
-  const plugin = loadPlugin();
-  let legacyReads = 0;
-  const tree = await mount(plugin, harness({
-    models: {
-      catalog: async () => ({
-        ok: true,
-        value: { groups: [{ id: 'prov-new', name: 'New', models: [{ id: 'model-new', name: 'New model' }] }] },
-      }),
-    },
-    remote: {
-      modelCatalog: async () => {
-        legacyReads += 1;
-        return {
-          ok: true,
-          value: { groups: [{ id: 'prov-old', name: 'Old', models: [{ id: 'model-old', name: 'Old model' }] }] },
-        };
-      },
-    },
-  }));
-
-  const provider = selectById(tree, 'plugin-config-auto-review-provider');
-  assert.deepEqual(
-    provider.findAll((node) => node.type === 'option').map((node) => node.props.value),
-    ['', 'prov-new'],
-  );
-  assert.equal(legacyReads, 0, 'the Session namespace is only a fallback');
-});
-
-test('falls back to text fields when no catalog namespace answers', async () => {
+test('falls back to text fields when the models Remote is unavailable', async () => {
   const plugin = loadPlugin();
   const tree = await mount(plugin, harness({ value: { provider: 'prov-a' } }));
 
@@ -576,7 +545,7 @@ test('falls back to text fields when no catalog namespace answers', async () => 
 
 test('keeps the model select locked until a provider is chosen', async () => {
   const plugin = loadPlugin();
-  const tree = await mount(plugin, harness({ remote: twoProviderCatalog(), value: { provider: '' } }));
+  const tree = await mount(plugin, harness({ models: twoProviderCatalog(), value: { provider: '' } }));
 
   assert.equal(selectById(tree, 'plugin-config-auto-review-provider').props.value, '');
   assert.equal(selectById(tree, 'plugin-config-auto-review-model').props.disabled, true);
@@ -586,8 +555,8 @@ test('stages a typed value until the field is left, then writes it', async () =>
   const plugin = loadPlugin();
   const box = harness({
     value: { provider: 'prov-a' },
-    remote: {
-      modelCatalog: async () => {
+    models: {
+      catalog: async () => {
         throw new Error('host not ready');
       },
     },
@@ -612,7 +581,7 @@ test('ignores the Enter that confirms an IME candidate', async () => {
   const plugin = loadPlugin();
   const box = harness({
     value: { provider: 'prov-a' },
-    remote: { modelCatalog: async () => { throw new Error('host not ready'); } },
+    models: { catalog: async () => { throw new Error('host not ready'); } },
   });
   const tree = await mount(plugin, box);
 
@@ -629,7 +598,7 @@ test('ignores the Enter that confirms an IME candidate', async () => {
 test('surfaces a refused catalog read inside the form', async () => {
   const plugin = loadPlugin();
   const tree = await mount(plugin, harness({
-    remote: { modelCatalog: async () => ({ ok: false, error: { message: 'catalog down' } }) },
+    models: { catalog: async () => ({ ok: false, error: { message: 'catalog down' } }) },
   }));
 
   assert.match(textOf(tree.toJSON()), /catalog down/);
@@ -676,7 +645,7 @@ test('keeps an auto-saved value after the page is left', async () => {
 
 test('flushes a typed draft when the page is left', async () => {
   const plugin = loadPlugin();
-  const box = harness({ remote: { modelCatalog: async () => { throw new Error('host not ready'); } } });
+  const box = harness({ models: { catalog: async () => { throw new Error('host not ready'); } } });
   const tree = await mount(plugin, box);
 
   await change(inputById(tree, 'plugin-config-auto-review-provider'), 'prov-b');
@@ -702,8 +671,8 @@ test('keeps the route check for a queued write after the page is left', async ()
   const plugin = loadPlugin();
   const tree = await mount(plugin, harness({
     form,
-    remote: {
-      modelCatalog: async () => ({
+    models: {
+      catalog: async () => ({
         ok: true,
         value: {
           groups: [
@@ -777,8 +746,8 @@ test('clears the effort when the chosen model does not offer it', async () => {
   const plugin = loadPlugin();
   const tree = await mount(plugin, harness({
     form,
-    remote: {
-      modelCatalog: async () => ({
+    models: {
+      catalog: async () => ({
         ok: true,
         value: {
           groups: [{
@@ -841,8 +810,8 @@ test('clears the effort when a provider change keeps the model but not the effor
   const plugin = loadPlugin();
   const tree = await mount(plugin, harness({
     form,
-    remote: {
-      modelCatalog: async () => ({
+    models: {
+      catalog: async () => ({
         ok: true,
         value: {
           groups: [
@@ -873,8 +842,8 @@ test('runs the route check when the provider is reset', async () => {
   const plugin = loadPlugin();
   const tree = await mount(plugin, harness({
     form,
-    remote: {
-      modelCatalog: async () => ({
+    models: {
+      catalog: async () => ({
         ok: true,
         value: {
           groups: [
@@ -907,8 +876,8 @@ test('leaves an unrelated write out of the route check', async () => {
   const plugin = loadPlugin();
   const tree = await mount(plugin, harness({
     form,
-    remote: {
-      modelCatalog: async () => ({
+    models: {
+      catalog: async () => ({
         ok: true,
         value: {
           groups: [
@@ -930,8 +899,8 @@ test('matches an untrimmed model draft to the catalog it writes as', async () =>
   let calls = 0;
   const box = harness({
     value: { provider: 'prov-a' },
-    remote: {
-      modelCatalog: async () => {
+    models: {
+      catalog: async () => {
         calls += 1;
         if (calls === 1) throw new Error('host not ready');
         return {

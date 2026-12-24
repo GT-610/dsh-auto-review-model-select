@@ -28,7 +28,7 @@
   "packageManager": "pnpm@12.3.4",
   "engines": {
     "node": "^24.22.3 || >=26.13.1",
-    "dsh": ">=0.2.2-rc.5"
+    "dsh": ">=0.3.0-rc.5 <0.5.0-0"
   },
   "exports": {
     ".": {
@@ -49,6 +49,7 @@
   "scripts": {
     "build": "tsdown",
     "dev": "tsdown --watch",
+    "switch:dsh": "node scripts/switch-dsh-version.mjs",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint",
     "lint:fix": "oxlint --fix",
@@ -74,7 +75,8 @@
     }
   },
   "devDependencies": {
-    "@deepseek-ai/dsh-client-ui-primitives": "0.2.2-rc.5",
+    "@deepseek-ai/cordis": "~4.2.1",
+    "@deepseek-ai/dsh-client-ui-primitives": "0.3.0-rc.5",
     "@deepseek-ai/schemastery": "3.18.4",
     "@types/node": "^24.19.5",
     "@types/react": "~19.3.0",

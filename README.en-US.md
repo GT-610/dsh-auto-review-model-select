@@ -40,7 +40,7 @@ The question has **no deadline**: a reason typed halfway is worth nothing, so on
 
 ## Install
 
-Requires DSH `>= 0.2.2-rc.5` (verified on a real `0.3.0-rc.2` install); building and testing need Node.js `^24.22.3 || >=26.13.1`.
+Requires DSH `0.3.0-rc.5` or `0.4.0-alpha.1`; earlier releases are not supported, and `0.5.0` and later are unverified. Building and testing need Node.js `^24.22.3 || >=26.13.1`.
 
 Install from npm:
 
@@ -100,9 +100,9 @@ Then run `pnpm dev` (`tsdown --watch`). A Client change takes effect on a page r
 | `fallback` | `"deny"` | Unreadable reply or failed request: `deny` asks the user, `fail` lets the call fail |
 | `askReason` | `true` | Ask one "why?" question after you reject a tool call |
 
-`provider` and `model` must be set together: setting only one follows the main model rather than switching half the route.
+`provider` and `model` must be set together: setting only one leaves the route alone (the main model by default) rather than switching half the route. DSH 0.4 also has a built-in auxiliary-model setting for Auto review; a `provider`/`model` pair set here overrides it at request time.
 
-The card's candidate list comes from DSH's model catalog: `models.catalog` from `0.2.3-alpha.3` on, and `session.modelCatalog` on `0.2.2-rc.5`, both read by the same build; when neither answers (a profile without an LLM registry, say) those three fields fall back to text inputs.
+The card's candidate list comes from DSH's model catalog, `models.catalog`, which both supported lines serve; when it is unavailable (a profile without an LLM registry, say) those three fields fall back to text inputs.
 
 The same fields can be set on the plugin row in `cordis.patch.yml`; the settings card edits that same configuration.
 
@@ -138,6 +138,7 @@ The card saves as you change it: switches and selects write immediately, a text 
 pnpm install
 pnpm check   # typecheck + lint + build + unit tests + bundle purity + locale cards
 pnpm test    # rebuild the client artifact, then run the tests
+pnpm switch:dsh 0.4.0-alpha.1  # repoint the dev dependencies at the other DSH line
 ```
 
 `dist/` is committed, and CI rebuilds it and compares: a drifted artifact fails the build. Release and artifact conventions are in the [development notes](docs/development.md).
@@ -148,6 +149,9 @@ The card builds on the shell's own `@deepseek-ai/dsh-client-ui-primitives` (`Set
 
 ## Compatibility
 
+- **Support policy.** The current line is covered from its last RC (`0.3.0-rc.5`, plus later 0.3 releases); the next line is covered up to its newest build (`0.4.0-alpha.1`) — `engines.dsh` is `>=0.3.0-rc.5 <0.5.0-0`. When the next line ships a new build, retarget the compat CI job to it; once the current line has its last RC and the line after ships its alpha, raise the floor one line and drop the old line's compatibility shims. That gives `next`-channel users a full line of transition time and keeps `alpha`-channel upgraders from hitting an unverified breaking change.
+- One `dist/` runs on DSH `0.3.0-rc.5` through `0.4.0-alpha.1`. In 0.4 Auto review resolves its route through `auxiliary-model` and prepares the call with `prepareCall`, but the prepared stream still runs the `llm/stream` waterfall with `purpose: 'auto-review'`, so the plugin's route rewrite still applies; the approval event and `userQuestions.ask` request shape are unchanged. A `:` service key is new in 0.4 and unknown to 0.3's Cordis, so this source keeps the `.` spelling both accept (0.4 normalizes it to `remote:models`). CI verifies both lines.
+- On 0.4 a blank `provider`/`model` pair leaves the route to DSH (for example the built-in `auxiliary-model-auto-review` setting; the main model is the default), and a configured pair overrides it.
 - Changes the review request route and the decision output only; the main model, the Auto sandbox and the approval semantics stay as shipped.
 - Works alongside DSH's own `dsh-experimental-auto-review`; it does not replace it.
 - Settings copy ships in en/zh; other locales fall back to English.

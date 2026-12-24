@@ -11,8 +11,8 @@
  * A change settles immediately: switches, selects, and resets commit as soon as
  * the control reports them, and a text draft commits when the control is left,
  * on Enter, or when the page is left. The model list comes from the Host
- * catalog over the `models` Remote, or the Session one that served it before
- * 0.2.3-alpha.3, and without either the same rows fall back to text inputs.
+ * catalog over the `models` Remote; a profile without an LLM registry has no
+ * such service, and the same rows fall back to text inputs.
  *
  * @module dsh-auto-review-model-select/client
  */
@@ -155,16 +155,9 @@ interface CatalogResult {
   error?: { code?: string; message?: string };
 }
 
-/**
- * One Remote namespace that can serve the model catalog.
- *
- * DSH 0.2.3-alpha.3 moved the catalog from `session.modelCatalog` to
- * `models.catalog`, so the two spellings are one interface: the reader below
- * tries the current namespace first and the retired one second.
- */
-interface CatalogGateway {
+/** The `models` Remote face this plugin reads the catalog from. */
+interface ModelsGateway {
   catalog?: () => Promise<CatalogResult>;
-  modelCatalog?: () => Promise<CatalogResult>;
 }
 
 /** The Client context surface this plugin uses. */
@@ -621,32 +614,29 @@ function Unavailable({ t }: { t: Translate }): ReactElement {
 }
 
 /**
- * Read the model catalog from whichever Remote namespace still serves it.
+ * Read the model catalog from the `models` Remote.
  *
- * The current namespace wins when a deployment publishes both, because a build
- * that has `models.catalog` has already retired the Session one. An older
- * release only has `session.modelCatalog`, and a profile with no LLM registry
- * mounts neither, which is what leaves the card on its text fields.
+ * Every supported DSH line serves it at `remote.models`; a profile with no LLM
+ * registry mounts no `models` service, which is what leaves the card on its
+ * text fields. The dot-separated name is deliberate: DSH 0.3's Cordis requires
+ * it, and 0.4 normalizes it to `remote:models` at runtime.
  * @param ctx - the Client plugin context.
- * @returns the catalog envelope, or undefined when no gateway is reachable.
+ * @returns the catalog envelope, or undefined when the gateway is unreachable.
  */
 async function readCatalog(ctx: ClientContext): Promise<CatalogResult | undefined> {
-  const models = ctx.get('remote.models') as CatalogGateway | undefined;
-  if (typeof models?.catalog === 'function') return models.catalog();
-  const session = ctx.get('remote.session') as CatalogGateway | undefined;
-  if (typeof session?.modelCatalog === 'function') return session.modelCatalog();
-  return undefined;
+  const models = ctx.get('remote.models') as ModelsGateway | undefined;
+  return typeof models?.catalog === 'function' ? models.catalog() : undefined;
 }
 
 /**
  * Register the card when the plugin loads.
  *
- * `remote.session` stays in the list because the releases this manifest allows
- * all mount it; `remote.models` is deliberately absent, since a release that
- * predates the namespace would never let the plugin activate. The reader above
- * resolves it by name instead, at the moment the card asks for the catalog.
+ * `remote.models` is deliberately absent from the list: a profile without an
+ * LLM registry has no `models` service, and injecting it would keep the plugin
+ * from ever activating there. The reader above resolves the service by name
+ * instead, at the moment the card asks for the catalog.
  */
-export const inject = ['slots', 'locale', 'configForms', 'remote.session'] as const;
+export const inject = ['slots', 'locale', 'configForms'] as const;
 
 /**
  * Install the settings page.
