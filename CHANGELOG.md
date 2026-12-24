@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## [0.5.0] - 2026-12-24
+
 ### Added
 
 - DSH `0.4.0-alpha.1` support from the same source and the same `dist/`. In
@@ -265,7 +269,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The plugin changes only the review request. The main model, the Auto sandbox
   and the approval semantics are untouched.
 
-[Unreleased]: https://github.com/GT-610/dsh-auto-review-model-select/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/GT-610/dsh-auto-review-model-select/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/GT-610/dsh-auto-review-model-select/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/GT-610/dsh-auto-review-model-select/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/GT-610/dsh-auto-review-model-select/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/GT-610/dsh-auto-review-model-select/compare/v0.2.1...v0.3.0
