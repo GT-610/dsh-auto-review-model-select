@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+_Nothing yet._
+
+## [0.5.1] - 2026-12-29
+
 ### Changed
 
 - The compat CI target is now DSH `0.4.0-rc.1`, whose Cordis is 4.3 instead of
@@ -279,7 +283,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The plugin changes only the review request. The main model, the Auto sandbox
   and the approval semantics are untouched.
 
-[Unreleased]: https://github.com/GT-610/dsh-auto-review-model-select/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/GT-610/dsh-auto-review-model-select/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/GT-610/dsh-auto-review-model-select/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/GT-610/dsh-auto-review-model-select/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/GT-610/dsh-auto-review-model-select/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/GT-610/dsh-auto-review-model-select/compare/v0.3.0...v0.3.1
