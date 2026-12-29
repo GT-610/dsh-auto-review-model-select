@@ -5,10 +5,10 @@
  * committed `dist/` is built with, and the compat CI job re-targets the sources
  * at the 0.4 line before installing. React is 19 on both lines, so only the
  * `@deepseek-ai/dsh-*` pins and the Cordis range move. Cordis is versioned
- * separately from DSH: 0.3 ships 4.2 and 0.4 ships 4.2.2 prereleases, and the
- * root copy must match the peer the client packages resolve.
+ * separately from DSH: 0.3 ships 4.2 and 0.4 ships 4.3, and the root copy
+ * must match the peer the client packages resolve.
  *
- * Usage: `node scripts/switch-dsh-version.mjs 0.4.0-alpha.1`
+ * Usage: `node scripts/switch-dsh-version.mjs 0.4.0-rc.1`
  *
  * Then run `pnpm install --no-frozen-lockfile` (pnpm also appends the target's
  * release-age exclusions to `pnpm-workspace.yaml`). Restoring is up to git:
@@ -19,7 +19,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 /** Cordis range each supported DSH line ships, keyed by DSH `major.minor`. */
 const CORDIS_BY_MINOR = {
   '0.3': '~4.2.1',
-  '0.4': '~4.2.2-alpha.3',
+  '0.4': '~4.3.0',
 }
 
 /** Prefix of the SDK packages that share the DSH version. */
@@ -27,7 +27,7 @@ const SDK_PREFIX = '@deepseek-ai/dsh-'
 
 /**
  * Parse the `major.minor` line of a release.
- * @param version - a semver string such as `0.4.0-alpha.1`.
+ * @param version - a semver string such as `0.4.0-rc.1`.
  * @returns its `major.minor` key.
  */
 function line(version) {

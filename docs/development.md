@@ -7,7 +7,7 @@ they describe the release machinery rather than the plugin itself.
 
 `engines.dsh` is `>=0.3.0-rc.5 <0.5.0-0`: the 0.3 line is covered from its last
 RC, and all 0.4 prereleases are in range; CI pins the newest 0.4 build
-(`0.4.0-alpha.1`). The 0.2 line is dropped, and with it the
+(`0.4.0-rc.1`). The 0.2 line is dropped, and with it the
 `session.modelCatalog` fallback that existed only for it. The rule is the same
 as in the other GT-610 DSH plugins: the current line from its last RC plus the
 next line up to its newest build. Each new build of the next line re-targets
@@ -34,9 +34,9 @@ all the source needs; the devDependency and tests use 19.3.1.
 
 ### Verifying the next line
 
-`pnpm switch:dsh 0.4.0-alpha.1` rewrites every `@deepseek-ai/dsh-*` dev
+`pnpm switch:dsh 0.4.0-rc.1` rewrites every `@deepseek-ai/dsh-*` dev
 dependency and moves `@deepseek-ai/cordis` to the range that line ships
-(`~4.2.1` on 0.3, `~4.2.2-alpha.3` on 0.4; React is 19.3 on both), then
+(`~4.2.1` on 0.3, `~4.3.0` on 0.4; React is 19.3 on both), then
 `pnpm install --no-frozen-lockfile` and `pnpm check`. The compat CI job does the
 same on every run, pinned to the newest build of the next line.
 
@@ -47,6 +47,11 @@ waterfall with `purpose: 'auto-review'`, so the listener's copy-and-redispatch
 still applies. The approval event and `userQuestions.ask` shapes are unchanged,
 `ctx.on` takes the `{ prepend: true }` object both lines accept, and the client
 slot, locale, settings form and baseline module list are unchanged.
+The alpha.1 → rc.1 upgrade guides need no change here either: Cordis 4.3
+still normalizes the legacy `remote.models` dot key, the approval listener
+already passes `{ prepend: true }`, and Auto review still runs the
+`llm/stream` waterfall. The only new input is Cordis 4.3 in the 0.4 line,
+which `switch:dsh` maps to `~4.3.0`.
 
 ## Releasing
 

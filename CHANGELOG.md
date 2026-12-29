@@ -6,7 +6,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+
+- The compat CI target is now DSH `0.4.0-rc.1`, whose Cordis is 4.3 instead of
+  the 0.4 alpha's 4.2.2 prerelease; `pnpm switch:dsh` maps the 0.4 line to
+  `~4.3.0`. The alpha.1 → rc.1 upgrade guides need no code change: the legacy
+  `remote.models` dot key is still normalized, the approval listener already
+  passes an `EventOptions` object, and Auto review still runs the
+  `llm/stream` waterfall. `pnpm check` passes against both lines, and the
+  committed `dist/` is unchanged. `engines.dsh` stays
+  `>=0.3.0-rc.5 <0.5.0-0`; the dev pins, lockfile and default check stay on
+  `0.3.0-rc.5`.
 
 ## [0.5.0] - 2026-12-24
 
