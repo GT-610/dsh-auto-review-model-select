@@ -5,53 +5,58 @@ they describe the release machinery rather than the plugin itself.
 
 ## Supported DSH window
 
-`engines.dsh` is `>=0.3.0-rc.5 <0.5.0-0`: the 0.3 line is covered from its last
-RC, and all 0.4 prereleases are in range; CI pins the newest 0.4 build
-(`0.4.0-rc.1`). The 0.2 line is dropped, and with it the
-`session.modelCatalog` fallback that existed only for it. The rule is the same
-as in the other GT-610 DSH plugins: the current line from its last RC plus the
-next line up to its newest build. Each new build of the next line re-targets
-the compat CI job; once the current line has its last RC and the line after
-ships its alpha, the floor moves up one line and the old line's shims go.
+`engines.dsh` is `>=0.4.0-rc.1 <0.5.0-0`: the 0.4.0 line is covered from the
+selected floor `0.4.0-rc.1` (`0.4.0-rc.2` is in range but, as a fresh RC, does
+not replace the previous RC as the floor), and the 0.4.1 line up to its newest
+build `0.4.1-alpha.1`; CI pins that newest build. The 0.3 line is dropped, and
+with it the Cordis 4.2 mapping and the legacy dot service key. The rule is the
+same as in the other GT-610 DSH plugins: the current line from its selected RC
+plus the next line up to its newest build. Each new build of the next line
+re-targets the compat CI job; once the current line has its last RC and the
+line after ships its alpha, the floor moves up one line and the old line's
+shims go.
 
 The range can carry an upper bound because DSH evaluates it with
 `semver.satisfies(runtimeVersion, range, { includePrerelease: true })`: the
-`<0.5.0-0` end excludes every 0.5 prerelease while the floor admits later 0.3
-and 0.4 prereleases. `engines.dsh` on its own decides: DSH peer ranges are
+`<0.5.0-0` end excludes every 0.5 prerelease while the floor admits later 0.4
+prereleases. `engines.dsh` on its own decides: DSH peer ranges are
 ignored when it is present.
 
 The model catalog comes from `models.catalog`, which every supported release
-serves. `src/client/index.tsx` reads `remote.models` by name rather than
+serves. `src/client/index.tsx` reads `remote:models` by name rather than
 injecting it, because a profile with no LLM registry mounts no `models` service
 and an unsatisfied injection would stop the card from activating at all. The
-dot-separated service key stays as it is: DSH 0.3's Cordis has no `:`
-separator, while 0.4 still normalizes the old `.` key to `remote:models`.
+colon-separated service key is what Cordis 4.3 in every supported release uses.
 
 Compile against the floor. The `@deepseek-ai/dsh-client-ui-primitives`
-devDependency is the `0.3.0-rc.5` copy; the newer 0.4 copy is a superset for
-every symbol this plugin uses. React is 19 on both lines, so one React API is
+devDependency is the `0.4.0-rc.1` copy; the newer 0.4.1 copy is a superset for
+every symbol this plugin uses. React is 19.3 on both lines, so one React API is
 all the source needs; the devDependency and tests use 19.3.1.
 
 ### Verifying the next line
 
-`pnpm switch:dsh 0.4.0-rc.1` rewrites every `@deepseek-ai/dsh-*` dev
+`pnpm switch:dsh 0.4.1-alpha.1` rewrites every `@deepseek-ai/dsh-*` dev
 dependency and moves `@deepseek-ai/cordis` to the range that line ships
-(`~4.2.1` on 0.3, `~4.3.0` on 0.4; React is 19.3 on both), then
+(`~4.3.0` on 0.4.0, `~4.3.1-alpha.1` on 0.4.1; React is 19.3 on both), then
 `pnpm install --no-frozen-lockfile` and `pnpm check`. The compat CI job does the
 same on every run, pinned to the newest build of the next line.
 
 The 0.4 changes that touch this plugin were read against its source. Auto review
-now resolves the reviewer through `auxiliary-model` and calls
+resolves the reviewer through `auxiliary-model` and calls
 `ctx.llm.prepareCall`, but the prepared stream still runs the `llm/stream`
 waterfall with `purpose: 'auto-review'`, so the listener's copy-and-redispatch
 still applies. The approval event and `userQuestions.ask` shapes are unchanged,
 `ctx.on` takes the `{ prepend: true }` object both lines accept, and the client
 slot, locale, settings form and baseline module list are unchanged.
-The alpha.1 → rc.1 upgrade guides need no change here either: Cordis 4.3
-still normalizes the legacy `remote.models` dot key, the approval listener
-already passes `{ prepend: true }`, and Auto review still runs the
-`llm/stream` waterfall. The only new input is Cordis 4.3 in the 0.4 line,
-which `switch:dsh` maps to `~4.3.0`.
+
+`0.4.1-alpha.1` changes Auto review to review one whole response and ask for a
+`verdict` tool call instead of JSON text. The listener detects that protocol
+from the request's `tools` and adds `VERDICT_HINT`; it passes the stream
+through because DSH validates the verdict call and retries an invalid answer
+itself. Requests without that tool keep the 0.4.0 JSON repair path. Cordis
+4.3.1's `ctx.use()` / fiber lifecycle changes do not touch this plugin, which
+only uses `effect`, `inject`, and `on`. The `0.4.0-rc.1 → rc.2` guide changes
+only new-file permissions and does not affect the plugin.
 
 ## Releasing
 

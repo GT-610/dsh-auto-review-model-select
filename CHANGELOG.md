@@ -6,7 +6,24 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+
+- Supported DSH is now `>=0.4.0-rc.1 <0.5.0-0`. The 0.4.0 line is covered from
+  `0.4.0-rc.1` (kept as the floor while `0.4.0-rc.2` is fresh) through its
+  later builds, and the 0.4.1 line up to its newest build `0.4.1-alpha.1`. The
+  0.3 line and its Cordis 4.2 mapping are dropped. Dev pins, the lockfile, and
+  the committed `dist/` target `0.4.0-rc.1`; compat CI targets
+  `0.4.1-alpha.1`, and `switch:dsh` maps the 0.4.0 train to Cordis `~4.3.0`
+  and the 0.4.1 train to `~4.3.1-alpha.1`.
+- DSH `0.4.1-alpha.1` replaced Auto review's JSON text protocol with a
+  `verdict` tool call. The plugin detects the request's tool schema: it still
+  overrides the route and appends a verdict-call format reminder, but passes
+  the stream through untouched so DSH validates and corrects the verdict call
+  itself. The existing repair/retry/fallback path remains for the 0.4.0 JSON
+  protocol.
+- The settings card reads the model catalog through Cordis's `remote:models`
+  service key; the legacy `remote.models` alias is no longer used. The card's
+  `repair` and `hint` copy describes which DSH line each knob affects.
 
 ## [0.5.1] - 2026-12-29
 
