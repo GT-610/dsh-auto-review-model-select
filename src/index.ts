@@ -26,12 +26,14 @@
  * human can reread an automatic denial while explaining their own. See
  * `./reason.ts`.
  *
- * DSH 0.4.1 replaced the Auto review gate's JSON text protocol with a `verdict`
- * tool call. The listener recognizes that protocol from the request's tools:
- * it still overrides the route, but leaves the system prompt, verdict tool
- * schema, and stream untouched because DSH owns the judging policy, validation,
- * and retry-and-correction loop. That shared request shape also covers Auto
- * review's instruction-compaction calls, whose prompt forbids tool calls.
+ * DSH 0.4.1 replaced the Auto review gate with its own response-level review,
+ * verdict tool, judging rules, and auxiliary-model selection. From that release
+ * on the plugin leaves every `auto-review` request alone (route, system prompt,
+ * tool schema, and stream); only the rejection-reason wrapper remains active.
+ * The version check falls back to the request's `verdict` tool when a host
+ * does not publish its runtime version, so Auto review's shared compaction
+ * requests (which also use `purpose: 'auto-review'` and forbid tool calls) are
+ * never mistaken for the legacy JSON protocol.
  *
  * Every knob is optional; with no configuration the plugin only repairs output
  * and keeps the main model as the reviewer.
@@ -49,6 +51,7 @@ import {
   type Chunk,
 } from './repair.ts';
 import { askerReasonOf, createRejectionMessage, reasonOf, rejectionQuestion } from './reason.ts';
+import { isNativeAutoReviewRelease } from './version.ts';
 
 /** Cordis plugin name used by Loader diagnostics. */
 export const name = 'auto-review-model-select';
@@ -135,6 +138,8 @@ export interface ScopedHostContext {
 
 /** The Host context surface this plugin uses. */
 export interface HostContext {
+  /** Read a live Cordis service, such as `profileContext`, when present. */
+  get?(name: string): unknown;
   effect(execute: () => void | (() => void), label?: string): void;
   on(
     event: 'llm/stream',
@@ -186,6 +191,15 @@ function usesVerdictTool(options: GenerateOptions): boolean {
   );
 }
 
+/** Read the running DSH version from the profile context or desktop environment. */
+function hostDshVersion(ctx: HostContext): unknown {
+  const profile = typeof ctx.get === 'function'
+    ? ctx.get('profileContext') as { runtimeVersion?: unknown } | undefined
+    : undefined;
+  if (typeof profile?.runtimeVersion === 'string') return profile.runtimeVersion;
+  return typeof process !== 'undefined' ? process.env.DSH_CLIENT_VERSION : undefined;
+}
+
 /**
  * Install the reviewer route override and the output repair.
  * @param ctx - calling plugin context.
@@ -202,6 +216,7 @@ export function apply(ctx: HostContext, config: HostConfig = {}): void {
  * @param config - the row's configuration.
  */
 function installReview(ctx: HostContext, config: HostConfig): void {
+  const nativeAutoReview = isNativeAutoReviewRelease(hostDshVersion(ctx));
   const route = (): { provider: string; model: string } | undefined => {
     const provider = text(config.provider);
     const model = text(config.model);
@@ -211,19 +226,23 @@ function installReview(ctx: HostContext, config: HostConfig): void {
   ctx.effect(
     () =>
       ctx.on('llm/stream', (options, next) => {
+        // 0.4.0 compatibility: everything after the deferral check is the
+        // legacy JSON path; delete with `src/repair.ts` when the floor moves.
         if (options === null || typeof options !== 'object' || options.purpose !== REVIEW_PURPOSE) {
           return next();
         }
         if (selfDispatched.has(options)) return next();
         if (!flag(config.enabled, true)) return next();
+        // DSH 0.4.1+ owns reviewer selection, judging rules, and output repair.
+        // The version check also keeps a future protocol change from re-entering
+        // the legacy path; the tool check covers hosts without a version label.
+        if (nativeAutoReview || usesVerdictTool(options)) return next();
 
         // Everything that can throw is resolved before the first dispatch, so a
         // failure never leaves two streams alive.
         const target = route();
         const effort = text(config.reasoningEffort);
-        const verdictProtocol = usesVerdictTool(options);
-        const hint = !verdictProtocol
-          && flag(config.hint, true)
+        const hint = flag(config.hint, true)
           && typeof options.system === 'string'
           && options.system !== '';
         let base = options;
@@ -241,9 +260,7 @@ function installReview(ctx: HostContext, config: HostConfig): void {
         }
 
         const stream = base === options ? next() : ctx.llm.stream(base);
-        // DSH 0.4.1+ parses verdict tool calls and retries invalid answers with
-        // its own correction; rewriting that stream as JSON text would break it.
-        if (verdictProtocol || !flag(config.repair, true)) return stream;
+        if (!flag(config.repair, true)) return stream;
 
         return createReviewStream(stream, {
           retry: count(config.retry, 1, 2),

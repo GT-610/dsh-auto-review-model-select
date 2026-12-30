@@ -16,7 +16,7 @@ function attempt(reply, reason = { kind: 'stop' }) {
  * Build a context whose `llm.stream` re-enters the registered waterfall
  * listener, exactly like the LlmRuntime does.
  */
-function harness(adapter) {
+function harness(adapter, setup = {}) {
   let listener;
   const ctx = {
     on(event, fn) {
@@ -34,7 +34,10 @@ function harness(adapter) {
     inject() {
       return {};
     },
-    get() {
+    get(name) {
+      if (name === 'profileContext' && setup.version !== undefined) {
+        return { runtimeVersion: setup.version };
+      }
       return undefined;
     },
     llm: {
@@ -133,7 +136,7 @@ test('re-dispatches the review to a configured model exactly once', async () => 
   });
 });
 
-test('routes the 0.4.1 verdict-tool review and leaves its prompt and stream untouched', async () => {
+test('ignores a verdict-tool review when no version is published', async () => {
   const seen = [];
   const answer = [
     { type: 'block-start', index: 0, blockType: 'reasoning' },
@@ -154,11 +157,62 @@ test('routes the 0.4.1 verdict-tool review and leaves its prompt and stream unto
   apply(ctx, { provider: 'cheap-provider', model: 'small-model', repair: true });
   const output = await drain(dispatch(verdictReviewRequest()));
 
-  assert.equal(seen.length, 1, 'the inner dispatch must not loop');
-  assert.equal(seen[0].provider, 'cheap-provider');
-  assert.equal(seen[0].model, 'small-model');
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].provider, 'main-provider');
+  assert.equal(seen[0].model, 'main-model');
   assert.equal(seen[0].system, 'REVIEW_POLICY');
   assert.deepEqual(output, answer, 'the verdict tool call must pass through unchanged');
+});
+
+test('defers every Auto review request to DSH from 0.4.1 onward', async () => {
+  const seen = [];
+  const answer = [
+    { type: 'text-delta', index: 0, text: 'legacy-looking reply' },
+    { type: 'finish', reason: { kind: 'stop' } },
+  ];
+  const { ctx, dispatch } = harness((options) => {
+    seen.push(options);
+    return (async function* raw() {
+      for (const chunk of answer) yield chunk;
+    })();
+  }, { version: '0.4.1-alpha.1' });
+  apply(ctx, {
+    provider: 'cheap-provider',
+    model: 'small-model',
+    reasoningEffort: 'high',
+    hint: true,
+    repair: true,
+  });
+  const request = reviewRequest();
+  const output = await drain(dispatch(request));
+
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0], request, 'the request must not be copied or rewritten');
+  assert.equal(seen[0].provider, 'main-provider');
+  assert.equal(seen[0].model, 'main-model');
+  assert.equal(seen[0].reasoningEffort, undefined);
+  assert.equal(seen[0].system, 'REVIEW_POLICY');
+  assert.deepEqual(output, answer, 'the reply must not be repaired');
+});
+
+test('keeps the legacy route and repair path on DSH 0.4.0', async () => {
+  const seen = [];
+  const { ctx, dispatch } = harness((options) => {
+    seen.push(options);
+    return (async function* raw() {
+      yield { type: 'text-delta', index: 0, text: 'not json' };
+      yield { type: 'finish', reason: { kind: 'stop' } };
+    })();
+  }, { version: '0.4.0-rc.1' });
+  apply(ctx, { provider: 'cheap-provider', model: 'small-model', reasoningEffort: 'high', retry: 0 });
+  const output = await drain(dispatch(reviewRequest()));
+
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].provider, 'cheap-provider');
+  assert.equal(seen[0].model, 'small-model');
+  assert.equal(seen[0].reasoningEffort, 'high');
+  assert.match(seen[0].system, /FORMAT REMINDER/);
+  assert.equal(JSON.parse(output.find((chunk) => chunk.type === 'text-delta').text).decision, 'deny');
 });
 
 test('leaves a 0.4.1 verdict-tool compaction request untouched', async () => {
@@ -183,7 +237,8 @@ test('leaves a 0.4.1 verdict-tool compaction request untouched', async () => {
   };
   const output = await drain(dispatch(request));
 
-  assert.equal(seen[0].provider, 'cheap-provider');
+  assert.equal(seen[0].provider, 'main-provider');
+  assert.equal(seen[0].model, 'main-model');
   assert.equal(seen[0].system, 'REVIEW_POLICY');
   assert.doesNotMatch(seen[0].system, /call the verdict tool/);
   assert.deepEqual(output, answer);

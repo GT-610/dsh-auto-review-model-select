@@ -27,6 +27,7 @@ import {
 
 import { ReviewSettingsForm, type FieldState } from './form.ts';
 import { SCOPE, STYLES } from './styles.ts';
+import { isNativeAutoReviewRelease } from '../version.ts';
 
 /**
  * Settings namespace, slot key and bundle name are one string: the patch row id
@@ -41,6 +42,8 @@ const en: Record<string, string> = {
   sectionReason: 'Rejection reason',
   enabled: 'Enable this plugin',
   enabledHint: 'Turn it off to leave Auto review exactly as DSH ships it.',
+  nativeRoutingNotice:
+    'DSH 0.4.1+ selects the reviewer model and validates its output natively. Configure the reviewer under DSH Auto mode settings; this plugin only adds the rejection-reason question.',
   provider: 'Provider',
   providerHint: 'Leave it on the main model to keep the reviewer on the route the Session already uses.',
   model: 'Model',
@@ -88,6 +91,8 @@ const zh: Record<string, string> = {
   sectionReason: '拒绝理由',
   enabled: '启用本插件',
   enabledHint: '关闭后自动审查完全按 DSH 原始行为运行。',
+  nativeRoutingNotice:
+    'DSH 0.4.1 起由原生设置选择审查模型并校验输出。请在 DSH 的自动权限模式设置中配置审查模型；本插件只保留拒绝理由追问。',
   provider: '提供方',
   providerHint: '保持“跟随主模型”时，审查沿用会话原本的提供方。',
   model: '模型',
@@ -162,6 +167,11 @@ interface ModelsGateway {
   catalog?: () => Promise<CatalogResult>;
 }
 
+/** The subset of the client module system that carries the Host release. */
+interface ModuleSystemLike {
+  manifest?: { release?: { version?: unknown } };
+}
+
 /** The Client context surface this plugin uses. */
 interface ClientContext {
   get(name: string): unknown;
@@ -188,6 +198,8 @@ interface PanelProps {
   form: ReviewSettingsForm;
   /** Read the Host model catalog; undefined when this page has no session gateway. */
   loadCatalog: () => Promise<CatalogResult | undefined>;
+  /** Whether DSH 0.4.1+ owns reviewer selection and output validation. */
+  native: boolean;
 }
 
 /** The attribute object that scopes the card's stylesheet. */
@@ -292,7 +304,7 @@ function SwitchRow(props: {
  * @param props - the translator, the auto-saving form, and the catalog read.
  * @returns the page's form.
  */
-function Panel({ t, form, loadCatalog }: PanelProps): ReactElement {
+function Panel({ t, form, loadCatalog, native }: PanelProps): ReactElement {
   const state = useSyncExternalStore(form.subscribe, form.getSnapshot);
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [catalogError, setCatalogError] = useState<string | null>(null);
@@ -304,6 +316,7 @@ function Panel({ t, form, loadCatalog }: PanelProps): ReactElement {
   translate.current = t;
 
   useEffect(() => {
+    if (native) return;
     let alive = true;
     const read = async (): Promise<void> => {
       const result = await loadCatalog();
@@ -325,7 +338,7 @@ function Panel({ t, form, loadCatalog }: PanelProps): ReactElement {
     return () => {
       alive = false;
     };
-  }, [attempt, loadCatalog]);
+  }, [attempt, loadCatalog, native]);
 
   // A text draft is staged while it is typed and committed on blur or Enter;
   // leaving the page must not strand it, so the card writes whatever remains.
@@ -493,88 +506,99 @@ function Panel({ t, form, loadCatalog }: PanelProps): ReactElement {
             onReset={() => { form.resetField('enabled'); commit(); }}
           />
         </section>
-        <section className="ar-section" aria-labelledby={sectionModelId}>
-          <h4 className="ar-section-title" id={sectionModelId}>{t('sectionModel')}</h4>
-          {catalogError === null ? null : (
-            <p className="ar-notice" role="status">
-              <span>{catalogError}</span>
-              <Button variant="outline" size="sm" onClick={() => { setAttempt((value) => value + 1); }}>
-                {t('reloadCatalog')}
-              </Button>
-            </p>
-          )}
-          {providerField}
-          {modelField}
-          {efforts.length === 0 ? null : (
-            <ControlField
-              id="plugin-config-auto-review-effort" label={t('effort')} hint={t('effortHint')} state={state.reasoningEffort}
-              disabled={disabled} t={t} onReset={() => { form.resetField('reasoningEffort'); commit(); }}
-            >
-              {describedBy => (
-                <select
-                  id="plugin-config-auto-review-effort" className="ar-select" value={effortText}
-                  disabled={disabled} aria-describedby={describedBy}
-                  onChange={(event) => { form.edit('reasoningEffort', event.target.value); commit(); }}
-                >
-                  <option value="">{t('effortDefault')}</option>
-                  {efforts.map(candidate => (
-                    <option key={candidate.id} value={candidate.id}>{candidate.name || candidate.id}</option>
-                  ))}
-                </select>
-              )}
-            </ControlField>
-          )}
-        </section>
+        {native
+          ? (
+            <section className="ar-section" aria-labelledby={sectionModelId}>
+              <h4 className="ar-section-title" id={sectionModelId}>{t('sectionModel')}</h4>
+              <p className="ar-frame-notice" role="status">{t('nativeRoutingNotice')}</p>
+            </section>
+          )
+          : (
+            <>
+              <section className="ar-section" aria-labelledby={sectionModelId}>
+                <h4 className="ar-section-title" id={sectionModelId}>{t('sectionModel')}</h4>
+                {catalogError === null ? null : (
+                  <p className="ar-notice" role="status">
+                    <span>{catalogError}</span>
+                    <Button variant="outline" size="sm" onClick={() => { setAttempt((value) => value + 1); }}>
+                      {t('reloadCatalog')}
+                    </Button>
+                  </p>
+                )}
+                {providerField}
+                {modelField}
+                {efforts.length === 0 ? null : (
+                  <ControlField
+                    id="plugin-config-auto-review-effort" label={t('effort')} hint={t('effortHint')} state={state.reasoningEffort}
+                    disabled={disabled} t={t} onReset={() => { form.resetField('reasoningEffort'); commit(); }}
+                  >
+                    {describedBy => (
+                      <select
+                        id="plugin-config-auto-review-effort" className="ar-select" value={effortText}
+                        disabled={disabled} aria-describedby={describedBy}
+                        onChange={(event) => { form.edit('reasoningEffort', event.target.value); commit(); }}
+                      >
+                        <option value="">{t('effortDefault')}</option>
+                        {efforts.map(candidate => (
+                          <option key={candidate.id} value={candidate.id}>{candidate.name || candidate.id}</option>
+                        ))}
+                      </select>
+                    )}
+                  </ControlField>
+                )}
+              </section>
 
-        <section className="ar-section" aria-labelledby={sectionRepairId}>
-          <h4 className="ar-section-title" id={sectionRepairId}>{t('sectionRepair')}</h4>
-          <SwitchRow
-            label={t('repair')} hint={t('repairHint')} checked={state.repair.text !== 'false'}
-            state={state.repair} disabled={disabled} t={t}
-            onChange={(next) => { form.edit('repair', next ? 'true' : 'false'); commit(); }}
-            onReset={() => { form.resetField('repair'); commit(); }}
-          />
-          <SwitchRow
-            label={t('hint')} hint={t('hintHint')} checked={state.hint.text !== 'false'}
-            state={state.hint} disabled={disabled} t={t}
-            onChange={(next) => { form.edit('hint', next ? 'true' : 'false'); commit(); }}
-            onReset={() => { form.resetField('hint'); commit(); }}
-          />
-          <ControlField
-            id="plugin-config-auto-review-retry" label={t('retry')} hint={t('retryHint')} state={state.retry}
-            disabled={disabled} t={t} onReset={() => { form.resetField('retry'); commit(); }}
-          >
-            {describedBy => (
-              <select
-                id="plugin-config-auto-review-retry" className="ar-select" value={state.retry.text} disabled={disabled}
-                aria-describedby={describedBy}
-                onChange={(event) => { form.edit('retry', event.target.value); commit(); }}
-              >
-                <option value="0">{t('retryNone')}</option>
-                <option value="1">{t('retryOnce')}</option>
-                <option value="2">{t('retryTwice')}</option>
-                {RETRY_CHOICES.includes(state.retry.text)
-                  ? null
-                  : <option value={state.retry.text} disabled>{state.retry.text}</option>}
-              </select>
-            )}
-          </ControlField>
-          <ControlField
-            id="plugin-config-auto-review-fallback" label={t('fallback')} hint={t('fallbackHint')} state={state.fallback}
-            disabled={disabled} t={t} onReset={() => { form.resetField('fallback'); commit(); }}
-          >
-            {describedBy => (
-              <select
-                id="plugin-config-auto-review-fallback" className="ar-select" value={state.fallback.text}
-                disabled={disabled} aria-describedby={describedBy}
-                onChange={(event) => { form.edit('fallback', event.target.value); commit(); }}
-              >
-                <option value="deny">{t('fallbackDeny')}</option>
-                <option value="fail">{t('fallbackFail')}</option>
-              </select>
-            )}
-          </ControlField>
-        </section>
+              <section className="ar-section" aria-labelledby={sectionRepairId}>
+                <h4 className="ar-section-title" id={sectionRepairId}>{t('sectionRepair')}</h4>
+                <SwitchRow
+                  label={t('repair')} hint={t('repairHint')} checked={state.repair.text !== 'false'}
+                  state={state.repair} disabled={disabled} t={t}
+                  onChange={(next) => { form.edit('repair', next ? 'true' : 'false'); commit(); }}
+                  onReset={() => { form.resetField('repair'); commit(); }}
+                />
+                <SwitchRow
+                  label={t('hint')} hint={t('hintHint')} checked={state.hint.text !== 'false'}
+                  state={state.hint} disabled={disabled} t={t}
+                  onChange={(next) => { form.edit('hint', next ? 'true' : 'false'); commit(); }}
+                  onReset={() => { form.resetField('hint'); commit(); }}
+                />
+                <ControlField
+                  id="plugin-config-auto-review-retry" label={t('retry')} hint={t('retryHint')} state={state.retry}
+                  disabled={disabled} t={t} onReset={() => { form.resetField('retry'); commit(); }}
+                >
+                  {describedBy => (
+                    <select
+                      id="plugin-config-auto-review-retry" className="ar-select" value={state.retry.text} disabled={disabled}
+                      aria-describedby={describedBy}
+                      onChange={(event) => { form.edit('retry', event.target.value); commit(); }}
+                    >
+                      <option value="0">{t('retryNone')}</option>
+                      <option value="1">{t('retryOnce')}</option>
+                      <option value="2">{t('retryTwice')}</option>
+                      {RETRY_CHOICES.includes(state.retry.text)
+                        ? null
+                        : <option value={state.retry.text} disabled>{state.retry.text}</option>}
+                    </select>
+                  )}
+                </ControlField>
+                <ControlField
+                  id="plugin-config-auto-review-fallback" label={t('fallback')} hint={t('fallbackHint')} state={state.fallback}
+                  disabled={disabled} t={t} onReset={() => { form.resetField('fallback'); commit(); }}
+                >
+                  {describedBy => (
+                    <select
+                      id="plugin-config-auto-review-fallback" className="ar-select" value={state.fallback.text}
+                      disabled={disabled} aria-describedby={describedBy}
+                      onChange={(event) => { form.edit('fallback', event.target.value); commit(); }}
+                    >
+                      <option value="deny">{t('fallbackDeny')}</option>
+                      <option value="fail">{t('fallbackFail')}</option>
+                    </select>
+                  )}
+                </ControlField>
+              </section>
+            </>
+          )}
 
         <section className="ar-section" aria-labelledby={sectionReasonId}>
           <h4 className="ar-section-title" id={sectionReasonId}>{t('sectionReason')}</h4>
@@ -629,6 +653,19 @@ async function readCatalog(ctx: ClientContext): Promise<CatalogResult | undefine
   return typeof models?.catalog === 'function' ? models.catalog() : undefined;
 }
 
+/** Read the page's boot DSH version from the module system or boot graph. */
+function readClientDshVersion(ctx: ClientContext): unknown {
+  const modules = ctx.get('modules') as ModuleSystemLike | undefined;
+  const fromModules = modules?.manifest?.release?.version;
+  if (typeof fromModules === 'string') return fromModules;
+  if (typeof window !== 'undefined') {
+    // eslint-disable-next-line no-underscore-dangle -- DSH's public boot graph global.
+    const boot = (window as { __DSH_BOOT__?: { release?: { version?: unknown } } }).__DSH_BOOT__;
+    if (typeof boot?.release?.version === 'string') return boot.release.version;
+  }
+  return undefined;
+}
+
 /**
  * Register the card when the plugin loads.
  *
@@ -679,7 +716,14 @@ export function apply(ctx: ClientContext): void {
     const t = props.t ?? fallback;
     const form = settings();
     if (form === undefined) return <Unavailable t={t} />;
-    return <Panel t={t} form={form} loadCatalog={loadCatalog} />;
+    return (
+      <Panel
+        t={t}
+        form={form}
+        loadCatalog={loadCatalog}
+        native={isNativeAutoReviewRelease(readClientDshVersion(ctx))}
+      />
+    );
   };
 
   ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register(

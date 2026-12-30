@@ -433,6 +433,8 @@ interface ScopedHostContext {
 }
 /** The Host context surface this plugin uses. */
 interface HostContext {
+  /** Read a live Cordis service, such as `profileContext`, when present. */
+  get?(name: string): unknown;
   effect(execute: () => void | (() => void), label?: string): void;
   on(event: 'llm/stream', listener: (options: GenerateOptions, next: () => AsyncIterable<Chunk>) => AsyncIterable<Chunk>): () => void;
   /** Start a child scope that waits for the named services. */

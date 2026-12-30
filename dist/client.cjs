@@ -451,6 +451,27 @@ const STYLES = `
   [${SCOPE}] .ar-hint { grid-column: 1; }
 }
 `;
+// src/version.ts
+/**
+* DSH release boundary for Auto review ownership.
+*
+* DSH 0.4.1 replaced the per-call JSON gate with its own verdict-tool review,
+* judging rules, and auxiliary-model selection. From that release on this
+* plugin leaves the review request alone instead of rerouting it after DSH has
+* prepared its policy and route.
+*
+* @module dsh-auto-review-model-select/version
+*/
+/** Whether a DSH version is 0.4.1 or later (prereleases included). */
+function isNativeAutoReviewRelease(version) {
+	if (typeof version !== "string") return false;
+	const match = /^v?(\d+)\.(\d+)\.(\d+)/.exec(version.trim());
+	if (match === null) return false;
+	const major = Number(match[1]);
+	const minor = Number(match[2]);
+	const patch = Number(match[3]);
+	return major > 0 || minor > 4 || minor === 4 && patch >= 1;
+}
 // src/client/index.tsx
 /**
 * Settings card for Auto review, rendered as a page on the bundle's Plugins
@@ -482,6 +503,7 @@ const DICTS = {
 		sectionReason: "Rejection reason",
 		enabled: "Enable this plugin",
 		enabledHint: "Turn it off to leave Auto review exactly as DSH ships it.",
+		nativeRoutingNotice: "DSH 0.4.1+ selects the reviewer model and validates its output natively. Configure the reviewer under DSH Auto mode settings; this plugin only adds the rejection-reason question.",
 		provider: "Provider",
 		providerHint: "Leave it on the main model to keep the reviewer on the route the Session already uses.",
 		model: "Model",
@@ -524,6 +546,7 @@ const DICTS = {
 		sectionReason: "拒绝理由",
 		enabled: "启用本插件",
 		enabledHint: "关闭后自动审查完全按 DSH 原始行为运行。",
+		nativeRoutingNotice: "DSH 0.4.1 起由原生设置选择审查模型并校验输出。请在 DSH 的自动权限模式设置中配置审查模型；本插件只保留拒绝理由追问。",
 		provider: "提供方",
 		providerHint: "保持“跟随主模型”时，审查沿用会话原本的提供方。",
 		model: "模型",
@@ -663,7 +686,7 @@ function SwitchRow(props) {
 * @param props - the translator, the auto-saving form, and the catalog read.
 * @returns the page's form.
 */
-function Panel({ t, form, loadCatalog }) {
+function Panel({ t, form, loadCatalog, native }) {
 	const state = (0, react.useSyncExternalStore)(form.subscribe, form.getSnapshot);
 	const [catalog, setCatalog] = (0, react.useState)(null);
 	const [catalogError, setCatalogError] = (0, react.useState)(null);
@@ -674,6 +697,7 @@ function Panel({ t, form, loadCatalog }) {
 	const translate = (0, react.useRef)(t);
 	translate.current = t;
 	(0, react.useEffect)(() => {
+		if (native) return;
 		let alive = true;
 		const read = async () => {
 			const result = await loadCatalog();
@@ -695,7 +719,11 @@ function Panel({ t, form, loadCatalog }) {
 		return () => {
 			alive = false;
 		};
-	}, [attempt, loadCatalog]);
+	}, [
+		attempt,
+		loadCatalog,
+		native
+	]);
 	(0, react.useEffect)(() => () => {
 		form.commit();
 		form.detach();
@@ -891,7 +919,19 @@ function Panel({ t, form, loadCatalog }) {
 					}
 				})
 			}),
-			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
+			native ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
+				className: "ar-section",
+				"aria-labelledby": sectionModelId,
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", {
+					className: "ar-section-title",
+					id: sectionModelId,
+					children: t("sectionModel")
+				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+					className: "ar-frame-notice",
+					role: "status",
+					children: t("nativeRoutingNotice")
+				})]
+			}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
 				className: "ar-section",
 				"aria-labelledby": sectionModelId,
 				children: [
@@ -945,8 +985,7 @@ function Panel({ t, form, loadCatalog }) {
 						})
 					})
 				]
-			}),
-			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
+			}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
 				className: "ar-section",
 				"aria-labelledby": sectionRepairId,
 				children: [
@@ -1060,7 +1099,7 @@ function Panel({ t, form, loadCatalog }) {
 						})
 					})
 				]
-			}),
+			})] }),
 			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
 				className: "ar-section",
 				"aria-labelledby": sectionReasonId,
@@ -1122,6 +1161,15 @@ async function readCatalog(ctx) {
 	const models = ctx.get("remote:models");
 	return typeof models?.catalog === "function" ? models.catalog() : void 0;
 }
+/** Read the page's boot DSH version from the module system or boot graph. */
+function readClientDshVersion(ctx) {
+	const fromModules = ctx.get("modules")?.manifest?.release?.version;
+	if (typeof fromModules === "string") return fromModules;
+	if (typeof window !== "undefined") {
+		const boot = window.__DSH_BOOT__;
+		if (typeof boot?.release?.version === "string") return boot.release.version;
+	}
+}
 /**
 * Register the card when the plugin loads.
 *
@@ -1170,7 +1218,8 @@ function apply(ctx) {
 		return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Panel, {
 			t,
 			form,
-			loadCatalog
+			loadCatalog,
+			native: isNativeAutoReviewRelease(readClientDshVersion(ctx))
 		});
 	};
 	ctx.slots.inject("plugins.bundle.config", () => ctx.slots.register({

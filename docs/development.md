@@ -49,24 +49,30 @@ still applies. The approval event and `userQuestions.ask` shapes are unchanged,
 `ctx.on` takes the `{ prepend: true }` object both lines accept, and the client
 slot, locale, settings form and baseline module list are unchanged.
 
-`0.4.1-alpha.1` changes Auto review to review one whole response and ask for a
-`verdict` tool call instead of JSON text. The listener detects that protocol
-from the request's `tools` and leaves the system prompt and stream untouched:
-DSH owns the judging policy, validates the verdict call, and retries an invalid
-answer itself. Auto review's instruction-compaction requests reuse the same
-`purpose: 'auto-review'` and `tools: [verdict]` through `runReviewExchange`, but
-their prompt forbids tool calls, so the plugin must not inject a verdict-call
-format hint. Requests without that tool keep the 0.4.0 JSON repair path.
+`0.4.1-alpha.1` changes Auto review to review one whole response, choose its
+reviewer through the native auxiliary-model setting, pick standard or strict
+judging rules from that reviewer model, and ask for a `verdict` tool call
+instead of JSON text. It also reuses that purpose and tool for instruction
+compaction, whose prompt forbids tool calls. Because DSH prepares all of that
+before the request reaches `llm/stream` (including `judgingRulesFor` and the
+route recorded in review records), the plugin now hands the whole review path
+to DSH from 0.4.1 on:
 
-DSH chooses the standard or strict judging rules with
-`judgingRulesFor(selection.route.model)` before the request reaches the
-plugin's `llm/stream` listener. The plugin's request-layer provider/model
-override does not regenerate that policy or the verdict tool schema, so a
-cross-class override (a model id with `deepseek` versus one without) leaves the
-actual model under the other class's rules; the recorded review route also
-stays DSH's selection. That is why 0.4.1 users should prefer DSH's built-in
-auxiliary-model setting when they need the policy selection and audit route to
-match the actual model.
+- `src/version.ts` gates on `>= 0.4.1`; Host reads
+  `profileContext.runtimeVersion` (and falls back to `DSH_CLIENT_VERSION` and
+  then the request's `verdict` tool), and the review listener passes every
+  `auto-review` request straight through. `installReason` stays active on all
+  lines.
+- The settings card reads `modules.manifest.release.version` (with
+  `window.__DSH_BOOT__.release.version` as fallback). On 0.4.1+ it hides
+  provider/model/effort/repair/hint/retry/fallback and shows a notice pointing
+  to DSH's Auto mode settings; it keeps only the plugin switch and
+  `askReason`.
+- The 0.4.0 path (request-layer route override, JSON hint/repair/retry/fallback
+  and their config fields) remains intact for the supported floor. Mark it as
+  `0.4.0 compatibility` when touching it; once the floor moves to 0.4.1, delete
+  `src/repair.ts`, the legacy branch in `installReview`, and the old fields
+  from `Config` and the settings card.
 
 Cordis 4.3.1's `ctx.use()` / fiber lifecycle changes do not touch this plugin,
 which only uses `effect`, `inject`, and `on`. The `0.4.0-rc.1 → rc.2` guide

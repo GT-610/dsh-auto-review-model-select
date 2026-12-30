@@ -2,24 +2,26 @@
 
 # dsh-auto-review-model-select
 
-让 DeepSeek Harness 的「自动审查」改用指定模型、把 0.4.0 上不合规的裁决输出就地修正，并让「拒绝」能带上一句理由。
+让 DeepSeek Harness 的「自动审查」按版本各取所需：0.4.0 上可改用指定模型并修正不合规的裁决输出；0.4.1 起审查模型交给 DSH 原生设置，本插件只负责让「拒绝」带上一句理由。
 
 ## 为什么需要
 
 DSH 的 Auto review 是模型授权门。0.4.0 线**逐调用**审查：每次工具调用执行前，都会用当前 agent 最近一次请求的 provider/model 再问一次模型。它有两个硬约束：
 
-- **路由跟随主模型**：reviewer 读的是当前请求的 provider/model。0.4 起 DSH 自带的辅助模型设置可以接管，但插件仍需要能在请求层覆盖它。
+- **路由跟随主模型**：0.4.0 的 reviewer 读的是当前请求的 provider/model，插件可以在请求层覆盖它；0.4 起 DSH 也有辅助模型设置，0.4.1 起本插件不再覆盖。
 - **协议很窄**：0.4.0 的回复必须是「0..n 个 reasoning 块 + 恰好 1 个 text 块」，text 里是六种合法 JSON 形状之一，且 finish 必须是 `stop`。通用模型经常带前后缀、代码围栏、给 `allow` 加 `reason`，或输出被 `max-tokens` 截断——这些都会变成 `AUTO_REVIEW_FAILED`，**调用被拦下且不会重试，也不会转人工**。0.4.1-alpha.1 起 DSH 改用 `verdict` 工具调用并按整段回复审查，校验、重试与失败后转人工都由 DSH 自己负责。
 
-这个插件在 0.4.0 上解决第二类问题，并在两条线上都把路由变成可配置的、给拒绝补上理由。
+这个插件在 0.4.0 上解决第二类问题；在 0.4.1 及更高版本上，审查模型选择与输出处理都交给 DSH，本插件只保留拒绝理由追问。
 
 ## 它做什么
 
-1. **换审查模型**：把 `auto-review` 请求重新派发到你指定的 provider/model（留空则跟随主模型）。
+1. **换审查模型（仅 0.4.0）**：把 `auto-review` 请求重新派发到你指定的 provider/model（留空则跟随主模型）。
 2. **格式提醒（仅 0.4.0）**：在 reviewer 的 system prompt 末尾再强调一次 JSON 协议；0.4.1 起提示词和 verdict 工具 schema 由 DSH 管理，插件不改写。
 3. **修复输出（仅 0.4.0 的 JSON 协议）**：在流层面把回复归一化——容忍夹叙、代码围栏、多余 `reason`、`low + deny`、`high + allow`、`max-tokens` 截断、甚至被写成 tool call 的裁决。
 4. **失败兜底（仅 0.4.0 的 JSON 协议）**：确实读不出裁决、或审查请求本身就没成功（限流、连接中断）时，默认降级为 `medium + deny`，在 `ask` 审批策略下变成一次普通审批弹窗，而不是让工具调用直接失败。审查器不可用只影响这一次裁决，不会把整轮工具调用全部拦下。0.4.1 起这些由 DSH 自己处理，插件原样透传裁决流。
 5. **拒绝理由**：你拒绝一次工具调用后，插件追问一句「为什么」，答案会作为上下文进入模型下一步——和那条 `the user rejected tool "bash"` 报错一起被读到，而不是让模型自己猜。
+
+在 DSH 0.4.1 及更高版本上，请在 DSH 的自动权限模式设置里选择审查模型和推理强度。本插件的路由、`repair`、`hint`、`retry`、`fallback` 配置会被忽略，设置页只保留插件总开关和拒绝理由开关，并提示到 DSH 原生设置里配置审查模型。
 
 ## 拒绝理由
 
@@ -91,16 +93,16 @@ New-Item -ItemType SymbolicLink -Path "$env:USERPROFILE\.dsh\profiles\<profile>\
 | 字段 | 默认 | 说明 |
 | --- | --- | --- |
 | `enabled` | `true` | 总开关 |
-| `provider` | `""` | 审查模型提供方；留空跟随主模型 |
-| `model` | `""` | 审查模型 id；留空跟随主模型 |
-| `reasoningEffort` | `""` | 审查时的推理强度；留空用模型默认 |
-| `hint` | `true` | 0.4.0 是否追加 JSON 格式提醒（0.4.1 起不注入） |
-| `repair` | `true` | 0.4.0 是否归一化 JSON 裁决输出（0.4.1 起 DSH 自行校验） |
-| `retry` | `1` | 0.4.0 完全读不出 JSON 裁决时重问几次（0–2；0.4.1 起 DSH 自行纠正） |
-| `fallback` | `"deny"` | 0.4.0 读不出裁决或审查请求失败时：`deny` 转人工审批，`fail` 让调用失败（0.4.1 起由 DSH 处理） |
+| `provider` | `""` | 审查模型提供方（仅 0.4.0）；留空跟随主模型 |
+| `model` | `""` | 审查模型 id（仅 0.4.0）；留空跟随主模型 |
+| `reasoningEffort` | `""` | 审查时的推理强度（仅 0.4.0）；留空用模型默认 |
+| `hint` | `true` | 0.4.0 是否追加 JSON 格式提醒 |
+| `repair` | `true` | 0.4.0 是否归一化 JSON 裁决输出 |
+| `retry` | `1` | 0.4.0 完全读不出 JSON 裁决时重问几次（0–2） |
+| `fallback` | `"deny"` | 0.4.0 读不出裁决或审查请求失败时：`deny` 转人工审批，`fail` 让调用失败 |
 | `askReason` | `true` | 你拒绝一次工具调用后，是否追问一句理由 |
 
-`provider` 和 `model` 要一起填写：只填其中一个时按留空处理（不接管路由，DSH 默认跟随主模型），不会只换一半。DSH 0.4 起，DSH 自带的辅助模型设置也可以为自动审查单独选模型；本插件填写的 `provider`/`model` 会在请求层覆盖它。
+`provider` 和 `model` 要一起填写：只填其中一个时按留空处理（不接管路由，DSH 默认跟随主模型），不会只换一半。在 0.4.0 上本插件填写的 `provider`/`model` 会在请求层覆盖 DSH 设置；0.4.1 起请直接在 DSH 的自动权限模式设置里配置，插件不再覆盖。
 
 设置页的候选列表来自 DSH 的模型目录 `models.catalog`，受支持的两条线都提供它；拿不到时（例如没有 LLM 注册表的 profile）这三个字段退回文本框手填。
 
@@ -111,9 +113,10 @@ New-Item -ItemType SymbolicLink -Path "$env:USERPROFILE\.dsh\profiles\<profile>\
 ## 原理
 
 - 监听 `llm/stream` waterfall，只处理 `purpose === 'auto-review'` 的请求。
+- 启动时读取 DSH 版本（Host 取 `profileContext.runtimeVersion`，客户端取 `modules` 里的 boot release）。0.4.1 及更高版本上，审查监听器对所有 `auto-review` 请求直接放行，不改模型、提示词或流；请求里出现 `verdict` 工具时也会放行，作为拿不到版本号时的兜底。
 - waterfall 不能原地改请求（gate 传进来的 options 是 deep-frozen 的），所以复制一份重新 `ctx.llm.stream()`；用 `WeakSet` 标记自己派发的请求，避免递归。
-- 请求的 `tools` 里有 `verdict`（DSH 0.4.1 起的协议）时，只改路由，system prompt、verdict 工具 schema 与上游流都原样保留；判断规则、解析、纠正与失败处理属于 DSH。这条路径也覆盖复用同一 `purpose` 和 `verdict` 工具的指令压缩请求，因此不能往 system prompt 注入“调用 verdict 工具”的提醒。
-- 其余 `auto-review` 请求按 0.4.0 的 JSON 协议处理：输出侧缓冲文本与 tool-call 参数、原样转发 reasoning/usage、丢弃 text 与 tool 块，最后合成「1 个 text 块 + `stop`」。用的是 gate 自己那套 `BlockAssembler` 能接受的形状。
+- 只有 0.4.0（版本号低于 0.4.1 且请求里没有 `verdict` 工具）的 `auto-review` 请求才会走后面的路由覆盖与 JSON 修复；0.4.1 起连复用同一 `purpose` 和 `verdict` 工具的指令压缩请求也不会被触碰。
+- 0.4.0 的 JSON 协议处理：输出侧缓冲文本与 tool-call 参数、原样转发 reasoning/usage、丢弃 text 与 tool 块，最后合成「1 个 text 块 + `stop`」。用的是 gate 自己那套 `BlockAssembler` 能接受的形状。
 - 解析顺序：先整段 `JSON.parse`；失败则扫描文本里平衡的 `{}`/`[]`（代码围栏、夹叙、数组包装都在这一步被顺带容忍），取最后一个合法形状。
 - 归一化：`allow` 一律去掉 `reason`；`low + deny` 变 `medium + deny`（保留拒绝）；`high + allow` 变 `high + deny`（fail-closed）。
 - 错误处理：provider 报错（限流、连接中断）不是协议问题——没有回复可读，也没有格式可纠，所以不消耗重试，直接走 `fallback`；失败原因会写进审批弹窗。`aborted` 原样透传，因为那是调用方自己取消的，不该在取消之后弹出一个审批框。
@@ -121,11 +124,10 @@ New-Item -ItemType SymbolicLink -Path "$env:USERPROFILE\.dsh\profiles\<profile>\
 
 ## 已知限制
 
-- 只改审查请求的路由与输出处理，不影响主模型，也不改变 Auto 模式本身的审查范围、沙箱与审批语义。
+- 仅 0.4.0 改审查请求的路由与输出处理；0.4.1 起只保留拒绝理由追问，不影响主模型，也不改变 Auto 模式本身的审查范围、沙箱与审批语义。
 - 换到另一个 provider 会丢掉审查请求的前缀缓存，长会话下审查成本会上升。
 - `run_code` 的审查范围随 DSH 版本而定（0.4.1 起整段程序按一个调用审查），本插件不改变它。
-- 0.4.1 起 `repair`、`retry`、`fallback` 不参与 verdict 协议，由 DSH 自己校验并纠正。
-- 0.4.1 起 DSH 按它选中的审查模型 id 是否含 `deepseek` 来选择标准或严格判断规则；本插件在 `llm/stream` 层替换 provider/model，不会重算 DSH 已生成的提示词与 verdict schema。如果插件指定的模型与 DSH 选中的模型跨越这个分类，实际模型收到的策略会不匹配，审查记录里的 route 也仍是 DSH 选中的路由。0.4.1 上要完全跟随 DSH 的策略选择，应优先在 DSH 自带的辅助模型设置里指定审查模型。
+- 0.4.1 起插件完全跳过路由、`hint`、`repair`、`retry` 与 `fallback`；这些配置字段仅为 0.4.0 保留。审查模型选择、标准/严格规则与审计 route 都由 DSH 原生设置负责，不会再出现请求层改派造成的策略错配。
 - 0.4.1 起审查器的拒绝是最终结果，不再转成审批卡，因此不会触发“拒绝后追问理由”；该追问只作用于用户实际拒绝的审批请求（例如审查故障后的整次回复确认）。
 - 0.4.0 上 `retry` 每次最多追加 2 次审查请求，长会话下会放大审查成本。
 - 拒绝理由是**追加的一步**，不是审批卡里的输入框：审批答复的词表封闭，插件没有顺手夹带文字的通道。代价是拒绝后多问一句，可以直接跳过。
@@ -154,8 +156,8 @@ pnpm switch:dsh 0.4.0-rc.1  # 切换开发依赖到另一条 DSH 线（0.4.0-rc.
 ## 兼容性
 
 - **支持策略。** 当前 0.4.0 线从选定的下限 `0.4.0-rc.1` 起算（`0.4.0-rc.2` 已发布且在范围内，但因刚发布仍保留上一个 RC 作为下限），下一线 0.4.1 支持到最新构建 `0.4.1-alpha.1`；`engines.dsh` 即 `>=0.4.0-rc.1 <0.5.0-0`。下一线出新构建时，把 compat CI 的目标切到它；当前线补出最后一个 RC、再下一线发布 alpha 后，把下限上调一线并删掉旧线的兼容垫片。这样 `next` 通道的用户有整条线的过渡时间，`alpha` 通道的用户升级也不会撞上未验证的破坏性改动。
-- 同一份 `dist/` 支持 DSH `0.4.0-rc.1` 到 `0.4.1-alpha.1`。自动审查先经 `auxiliary-model` 解析路由，再用 `prepareCall` 准备请求，但准备好的流仍以 `purpose: 'auto-review'` 经过 `llm/stream`，插件的改道照常生效。0.4.0 仍走 JSON 文本协议并由插件修复；0.4.1-alpha.1 改用 `verdict` 工具调用，插件只追加对应的格式提醒并原样透传。客户端按 Cordis 0.4 的 `remote:models` 服务键读取模型目录，审批事件与 `userQuestions.ask` 的请求形状未变。CI 对两条线分别验证。
-- 在 0.4 上，`provider`/`model` 留空时路由仍由 DSH 决定（例如内置 `auxiliary-model-auto-review` 的设置，默认主模型）；填写这一对时以本插件为准。
+- 同一份 `dist/` 支持 DSH `0.4.0-rc.1` 到 `0.4.1-alpha.1`。0.4.0 上插件覆盖审查路由并修复 JSON 协议输出；0.4.1 起插件把所有 `auto-review` 请求交给 DSH（包括模型选择、判断规则、verdict 校验与压缩），只保留拒绝理由追问。客户端按 Cordis 0.4 的 `remote:models` 服务键读取模型目录，并按 boot release 版本决定是否显示旧控件。审批事件与 `userQuestions.ask` 的请求形状未变。CI 对两条线分别验证。
+- 在 0.4.0 上，`provider`/`model` 留空时路由由 DSH 决定（例如内置 `auxiliary-model-auto-review` 的设置，默认主模型）；填写这一对时以本插件为准。0.4.1 起统一使用 DSH 的自动权限模式设置。
 - 仅改审查请求的路由与输出处理，不改变主模型、Auto 沙箱或审批语义。
 - 与 DSH 自带的 `dsh-experimental-auto-review` 配合工作，不替换它。
 - 设置页文案提供 en/zh；其余语言回退英文。

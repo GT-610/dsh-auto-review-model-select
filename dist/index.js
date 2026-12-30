@@ -1439,6 +1439,27 @@ function createRejectionMessage(toolName, reason, id) {
 		}
 	};
 }
+// src/version.ts
+/**
+* DSH release boundary for Auto review ownership.
+*
+* DSH 0.4.1 replaced the per-call JSON gate with its own verdict-tool review,
+* judging rules, and auxiliary-model selection. From that release on this
+* plugin leaves the review request alone instead of rerouting it after DSH has
+* prepared its policy and route.
+*
+* @module dsh-auto-review-model-select/version
+*/
+/** Whether a DSH version is 0.4.1 or later (prereleases included). */
+function isNativeAutoReviewRelease(version) {
+	if (typeof version !== "string") return false;
+	const match = /^v?(\d+)\.(\d+)\.(\d+)/.exec(version.trim());
+	if (match === null) return false;
+	const major = Number(match[1]);
+	const minor = Number(match[2]);
+	const patch = Number(match[3]);
+	return major > 0 || minor > 4 || minor === 4 && patch >= 1;
+}
 // src/index.ts
 /**
 * Auto review model selection, output repair, and rejection reasons for
@@ -1468,12 +1489,14 @@ function createRejectionMessage(toolName, reason, id) {
 * human can reread an automatic denial while explaining their own. See
 * `./reason.ts`.
 *
-* DSH 0.4.1 replaced the Auto review gate's JSON text protocol with a `verdict`
-* tool call. The listener recognizes that protocol from the request's tools:
-* it still overrides the route, but leaves the system prompt, verdict tool
-* schema, and stream untouched because DSH owns the judging policy, validation,
-* and retry-and-correction loop. That shared request shape also covers Auto
-* review's instruction-compaction calls, whose prompt forbids tool calls.
+* DSH 0.4.1 replaced the Auto review gate with its own response-level review,
+* verdict tool, judging rules, and auxiliary-model selection. From that release
+* on the plugin leaves every `auto-review` request alone (route, system prompt,
+* tool schema, and stream); only the rejection-reason wrapper remains active.
+* The version check falls back to the request's `verdict` tool when a host
+* does not publish its runtime version, so Auto review's shared compaction
+* requests (which also use `purpose: 'auto-review'` and forbid tool calls) are
+* never mistaken for the legacy JSON protocol.
 *
 * Every knob is optional; with no configuration the plugin only repairs output
 * and keeps the main model as the reviewer.
@@ -1515,6 +1538,12 @@ function usesVerdictTool(options) {
 	if (!Array.isArray(options.tools)) return false;
 	return options.tools.some((tool) => tool !== null && typeof tool === "object" && tool.name === "verdict");
 }
+/** Read the running DSH version from the profile context or desktop environment. */
+function hostDshVersion(ctx) {
+	const profile = typeof ctx.get === "function" ? ctx.get("profileContext") : void 0;
+	if (typeof profile?.runtimeVersion === "string") return profile.runtimeVersion;
+	return typeof process !== "undefined" ? process.env.DSH_CLIENT_VERSION : void 0;
+}
 /**
 * Install the reviewer route override and the output repair.
 * @param ctx - calling plugin context.
@@ -1530,6 +1559,7 @@ function apply(ctx, config = {}) {
 * @param config - the row's configuration.
 */
 function installReview(ctx, config) {
+	const nativeAutoReview = isNativeAutoReviewRelease(hostDshVersion(ctx));
 	const route = () => {
 		const provider = text(config.provider);
 		const model = text(config.model);
@@ -1542,10 +1572,10 @@ function installReview(ctx, config) {
 		if (options === null || typeof options !== "object" || options.purpose !== "auto-review") return next();
 		if (selfDispatched.has(options)) return next();
 		if (!flag(config.enabled, true)) return next();
+		if (nativeAutoReview || usesVerdictTool(options)) return next();
 		const target = route();
 		const effort = text(config.reasoningEffort);
-		const verdictProtocol = usesVerdictTool(options);
-		const hint = !verdictProtocol && flag(config.hint, true) && typeof options.system === "string" && options.system !== "";
+		const hint = flag(config.hint, true) && typeof options.system === "string" && options.system !== "";
 		let base = options;
 		if (target !== void 0 || effort !== "" || hint) {
 			const rewritten = { ...options };
@@ -1559,7 +1589,7 @@ function installReview(ctx, config) {
 			base = rewritten;
 		}
 		const stream = base === options ? next() : ctx.llm.stream(base);
-		if (verdictProtocol || !flag(config.repair, true)) return stream;
+		if (!flag(config.repair, true)) return stream;
 		return createReviewStream(stream, {
 			retry: count(config.retry, 1, 2),
 			fallback: text(config.fallback) === "fail" ? "fail" : "deny",

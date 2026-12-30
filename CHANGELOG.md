@@ -16,16 +16,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `0.4.1-alpha.1`, and `switch:dsh` maps the 0.4.0 train to Cordis `~4.3.0`
   and the 0.4.1 train to `~4.3.1-alpha.1`.
 - DSH `0.4.1-alpha.1` replaced Auto review's JSON text protocol with a
-  `verdict` tool call. The plugin detects the request's tool schema: it still
-  overrides the route, but leaves the system prompt and stream untouched so DSH
-  owns the judging policy, validation, and correction. This also keeps Auto
-  review's instruction-compaction calls (which share the same `purpose` and
-  `verdict` tool but forbid tool calls) intact. The existing
-  repair/retry/fallback path remains for the 0.4.0 JSON protocol.
+  `verdict` tool call and made reviewer selection, judging rules, validation,
+  and compaction native DSH responsibilities. From 0.4.1 the plugin leaves
+  every `auto-review` request untouched (no provider/model/effort override, no
+  hint injection, and no stream repair/retry/fallback), keeping DSH's native
+  auxiliary-model settings, policy choice, and audit route aligned. The
+  settings card hides those 0.4.0-only controls on 0.4.1+ and points to DSH's
+  Auto mode settings, keeping only the plugin switch and the rejection-reason
+  question. The plugin also reads the Host version via
+  `profileContext.runtimeVersion` and falls back to the `verdict` tool when no
+  version is published.
 - The settings card reads the model catalog through Cordis's `remote:models`
-  service key; the legacy `remote.models` alias is no longer used. The card's
-  `repair` and `hint` copy describes which DSH line each knob affects. The
-  `hint` setting now applies only to the 0.4.0 JSON protocol.
+  service key; the legacy `remote.models` alias is no longer used. The
+  0.4.0-only route and output-repair fields remain in the config schema for
+  compatibility until the support floor moves to 0.4.1.
 
 ## [0.5.1] - 2026-12-29
 

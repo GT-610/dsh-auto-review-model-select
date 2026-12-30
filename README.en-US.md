@@ -2,24 +2,26 @@
 
 # dsh-auto-review-model-select
 
-Route DeepSeek Harness Auto review to a chosen model, normalize decision output that breaks the DSH 0.4.0 reviewer protocol, and let a rejection carry a reason.
+Give DeepSeek Harness Auto review what each DSH line needs: on 0.4.0 the plugin can route the reviewer to a chosen model and repair malformed output; from 0.4.1 the reviewer is configured through DSH's native settings, and the plugin only makes a rejection carry a reason.
 
 ## Why
 
 Auto review is a model authorization gate. The 0.4.0 line reviews each call: before every tool call it asks one extra model, using the provider and model of the agent's latest request. Two constraints follow:
 
-- **Route follows the main model.** The reviewer uses the current request's provider/model. DSH 0.4's built-in auxiliary-model setting can take over, but the plugin still needs to override it at request time.
+- **Route follows the main model.** On 0.4.0 the reviewer uses the current request's provider/model and the plugin can override it at request time; DSH 0.4 also has a built-in auxiliary-model setting, and from 0.4.1 the plugin no longer overrides the route.
 - **Narrow protocol.** On 0.4.0 the reply must be zero or more reasoning blocks plus exactly one text block holding one of six legal JSON shapes, with a `stop` finish. General-purpose models regularly wrap the object in prose or a code fence, attach a `reason` to `allow`, or get truncated by `max-tokens` — each of those becomes `AUTO_REVIEW_FAILED`, which blocks the call, is not retried, and is not escalated to a human. From 0.4.1-alpha.1 DSH instead asks for a `verdict` tool call and reviews a whole response; DSH itself validates, retries, and escalates a failed review to the user.
 
-This plugin fixes the second problem on 0.4.0, and on both lines makes the route configurable and adds a reason to a rejection.
+This plugin fixes the second problem on 0.4.0; from 0.4.1 onward reviewer selection and output handling belong to DSH, and the plugin only keeps the rejection-reason follow-up.
 
 ## What it does
 
-1. **Reviewer model.** Re-dispatches the `auto-review` request to a configured provider/model; leave both empty to follow the main model.
+1. **Reviewer model (0.4.0 only).** Re-dispatches the `auto-review` request to a configured provider/model; leave both empty to follow the main model.
 2. **Format reminder (0.4.0 only).** Repeats the JSON contract at the end of the reviewer system prompt; from 0.4.1 DSH owns the prompt and verdict tool schema, and the plugin does not rewrite them.
 3. **Output repair (0.4.0 JSON protocol only).** Normalizes the reply stream: prose, code fences, an unexpected `reason`, `low + deny`, `high + allow`, a `max-tokens` cut, or a decision emitted as a tool call.
 4. **Fail-closed fallback (0.4.0 JSON protocol only).** When no decision can be read — or when the review request never reached the model at all (a quota, a dropped connection) — it degrades to `medium + deny`, which under the `ask` approval policy becomes an ordinary approval prompt instead of a failed tool call. An unavailable reviewer costs one decision, not every tool call in the turn. From 0.4.1 DSH handles this itself and the plugin passes the verdict stream through.
 5. **Rejection reasons.** After you reject a tool call, the plugin asks one short "why?", and the answer enters the model's next step as context — read next to `the user rejected tool "bash"` instead of leaving the direction of the turn to a guess.
+
+On DSH 0.4.1 and later, select the reviewer model and reasoning effort in DSH's Auto mode settings. The plugin's route, `repair`, `hint`, `retry`, and `fallback` settings are ignored; the settings card keeps only the plugin switch and the rejection-reason switch and points to DSH's native reviewer configuration.
 
 ## Rejection reasons
 
@@ -91,16 +93,16 @@ Then run `pnpm dev` (`tsdown --watch`). A Client change takes effect on a page r
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `enabled` | `true` | Master switch |
-| `provider` | `""` | Reviewer provider; empty follows the main model |
-| `model` | `""` | Reviewer model id; empty follows the main model |
-| `reasoningEffort` | `""` | Reasoning effort for reviews; empty uses the model default |
-| `hint` | `true` | Append the 0.4.0 JSON format reminder (no injection from 0.4.1) |
-| `repair` | `true` | Normalize 0.4.0 JSON decisions (DSH validates verdicts itself from 0.4.1) |
-| `retry` | `1` | Extra attempts when no 0.4.0 JSON decision can be read (0–2; DSH corrects verdicts itself from 0.4.1) |
-| `fallback` | `"deny"` | Unreadable or failed 0.4.0 review: `deny` asks the user, `fail` lets the call fail (DSH handles it from 0.4.1) |
+| `provider` | `""` | Reviewer provider (0.4.0 only); empty follows the main model |
+| `model` | `""` | Reviewer model id (0.4.0 only); empty follows the main model |
+| `reasoningEffort` | `""` | Reasoning effort for reviews (0.4.0 only); empty uses the model default |
+| `hint` | `true` | Append the 0.4.0 JSON format reminder |
+| `repair` | `true` | Normalize 0.4.0 JSON decisions |
+| `retry` | `1` | Extra attempts when no 0.4.0 JSON decision can be read (0–2) |
+| `fallback` | `"deny"` | Unreadable or failed 0.4.0 review: `deny` asks the user, `fail` lets the call fail |
 | `askReason` | `true` | Ask one "why?" question after you reject a tool call |
 
-`provider` and `model` must be set together: setting only one leaves the route alone (the main model by default) rather than switching half the route. DSH 0.4 also has a built-in auxiliary-model setting for Auto review; a `provider`/`model` pair set here overrides it at request time.
+`provider` and `model` must be set together: setting only one leaves the route alone (the main model by default) rather than switching half the route. On 0.4.0 a `provider`/`model` pair set here overrides DSH at request time; from 0.4.1 configure the reviewer in DSH's Auto mode settings instead.
 
 The card's candidate list comes from DSH's model catalog, `models.catalog`, which both supported lines serve; when it is unavailable (a profile without an LLM registry, say) those three fields fall back to text inputs.
 
@@ -111,9 +113,10 @@ The card saves as you change it: switches and selects write immediately, a text 
 ## How it works
 
 - Listens on the `llm/stream` waterfall and only handles `purpose === 'auto-review'`.
+- Reads the DSH release at startup (Host: `profileContext.runtimeVersion`; Client: the boot release from `modules`). On 0.4.1+ the review listener passes every `auto-review` request straight through without changing its model, prompt, or stream; a request carrying the `verdict` tool is also passed through as a fallback when no version is available.
 - The waterfall cannot mutate a request in place (the gate hands in deep-frozen options), so the plugin copies the options and calls `ctx.llm.stream()` again. A `WeakSet` marks its own dispatches so the listener lets them through.
-- When the request's `tools` include `verdict` (the DSH 0.4.1+ protocol), it only overrides the route and leaves the system prompt, verdict tool schema, and upstream stream untouched; judging policy, parsing, correction, and failure handling belong to DSH. That path also covers instruction-compaction requests, which reuse the same `purpose` and `verdict` tool while forbidding tool calls, so the plugin must not inject a "call the verdict tool" reminder into them.
-- For every other `auto-review` request (the 0.4.0 JSON protocol) it buffers text and tool-call arguments on the output side, forwards reasoning and usage, drops text and tool blocks, and emits one text block plus a synthetic `stop` — the shape the gate's own `BlockAssembler` accepts.
+- Only a 0.4.0 `auto-review` request (version below 0.4.1 and no `verdict` tool) reaches the route override and JSON repair below; from 0.4.1 even instruction-compaction requests that reuse the same `purpose` and `verdict` tool are left alone.
+- For the 0.4.0 JSON protocol it buffers text and tool-call arguments on the output side, forwards reasoning and usage, drops text and tool blocks, and emits one text block plus a synthetic `stop` — the shape the gate's own `BlockAssembler` accepts.
 - Parsing order: whole-text `JSON.parse` first; if that fails, scan the balanced `{}`/`[]` runs in the text (which tolerates code fences, prose, and array wrappers along the way) and keep the last legal shape.
 - Normalization: `allow` never keeps a `reason`; `low + deny` becomes `medium + deny` (the denial survives); `high + allow` becomes `high + deny` (fail-closed).
 - Errors: a provider failure (a quota, a dropped connection) is not a protocol problem — there is no reply to read and no format to correct — so it spends no retry and settles through `fallback`, with the failure itself named in the approval prompt. An `aborted` finish passes through untouched, because that is the caller's own cancellation and an approval prompt for it would arrive after the turn was dropped.
@@ -121,11 +124,10 @@ The card saves as you change it: switches and selects write immediately, a text 
 
 ## Limitations
 
-- Changes only the review request's route and output handling. The main model, Auto review's scope, the sandbox, and the approval semantics are untouched.
+- Changes the review request's route and output handling on 0.4.0 only; from 0.4.1 only the rejection-reason follow-up remains. The main model, Auto review's scope, the sandbox, and the approval semantics are untouched.
 - Switching to another provider loses the review request's prompt-cache prefix, so long sessions cost more.
 - The review scope of `run_code` depends on the DSH release (from 0.4.1 a whole program is reviewed as one call); this plugin does not change it.
-- From 0.4.1 `repair`, `retry`, and `fallback` do not participate in the verdict protocol; DSH validates and corrects it itself.
-- From 0.4.1 DSH picks its standard or strict judging rules from whether its selected reviewer model id contains `deepseek`. The plugin replaces provider/model at the `llm/stream` layer and cannot regenerate the system prompt and verdict schema DSH already built. If the plugin's model and DSH's selected model fall on opposite sides of that split, the actual model receives mismatched rules, and the review record's route still names DSH's selection. To keep DSH's judging-rule selection exact on 0.4.1, prefer setting the reviewer model through DSH's built-in auxiliary-model setting.
+- From 0.4.1 the plugin skips the route, `hint`, `repair`, `retry`, and `fallback` entirely; those config fields remain only for 0.4.0. Reviewer selection, standard/strict rules, and the audit route are owned by DSH, so there is no request-layer override mismatch.
 - From 0.4.1 a reviewer denial is final and is no longer turned into an approval card, so it does not trigger the post-rejection reason question; that question applies to approval requests the user actually rejects (such as the once-per-response confirmation after a review failure).
 - On 0.4.0 `retry` adds at most two more reviewer requests per reviewed call, so long sessions cost more.
 - The reason is **one extra step**, not a field inside the approval card: the approval answer vocabulary is closed, so a plugin has no channel to smuggle text through. The cost is one question after a rejection, which can be skipped.
@@ -154,8 +156,8 @@ The card builds on the shell's own `@deepseek-ai/dsh-client-ui-primitives` (`Set
 ## Compatibility
 
 - **Support policy.** The current 0.4.0 line is covered from the selected floor `0.4.0-rc.1` (`0.4.0-rc.2` is in range but, as a fresh RC, does not replace the previous RC as the floor), and the next 0.4.1 line is covered up to its newest build `0.4.1-alpha.1`; `engines.dsh` is `>=0.4.0-rc.1 <0.5.0-0`. When the next line ships a new build, retarget the compat CI job to it; once the current line has its last RC and the line after ships its alpha, raise the floor one line and drop the old line's compatibility shims. That gives `next`-channel users a full line of transition time and keeps `alpha`-channel upgraders from hitting an unverified breaking change.
-- One `dist/` runs on DSH `0.4.0-rc.1` through `0.4.1-alpha.1`. Auto review resolves its route through `auxiliary-model` and prepares the call with `prepareCall`, but the prepared stream still runs the `llm/stream` waterfall with `purpose: 'auto-review'`, so the plugin's route rewrite still applies. On 0.4.0 the reply uses the JSON text protocol the plugin repairs; on 0.4.1-alpha.1 it uses a `verdict` tool call, which the plugin leaves untouched after appending the matching format reminder. The client reads the model catalog under Cordis 0.4's `remote:models` service key; the approval event and `userQuestions.ask` request shape are unchanged. CI verifies both lines.
-- On 0.4 a blank `provider`/`model` pair leaves the route to DSH (for example the built-in `auxiliary-model-auto-review` setting; the main model is the default), and a configured pair overrides it.
+- One `dist/` runs on DSH `0.4.0-rc.1` through `0.4.1-alpha.1`. On 0.4.0 the plugin overrides the review route and repairs JSON-protocol output; from 0.4.1 it leaves every `auto-review` request to DSH (model selection, judging rules, verdict validation, and compaction) and keeps only the rejection-reason follow-up. The client reads the model catalog under Cordis 0.4's `remote:models` service key and uses the boot release version to decide whether to show the legacy controls. The approval event and `userQuestions.ask` request shapes are unchanged. CI verifies both lines.
+- On 0.4.0 a blank `provider`/`model` pair leaves the route to DSH (for example the built-in `auxiliary-model-auto-review` setting; the main model is the default), and a configured pair overrides it. From 0.4.1 use DSH's Auto mode settings instead.
 - Changes only the review request route and output handling; the main model, the Auto sandbox and the approval semantics stay as shipped.
 - Works alongside DSH's own `dsh-experimental-auto-review`; it does not replace it.
 - Settings copy ships in en/zh; other locales fall back to English.
