@@ -133,7 +133,7 @@ test('re-dispatches the review to a configured model exactly once', async () => 
   });
 });
 
-test('routes the 0.4.1 verdict-tool review and leaves its stream untouched', async () => {
+test('routes the 0.4.1 verdict-tool review and leaves its prompt and stream untouched', async () => {
   const seen = [];
   const answer = [
     { type: 'block-start', index: 0, blockType: 'reasoning' },
@@ -157,23 +157,36 @@ test('routes the 0.4.1 verdict-tool review and leaves its stream untouched', asy
   assert.equal(seen.length, 1, 'the inner dispatch must not loop');
   assert.equal(seen[0].provider, 'cheap-provider');
   assert.equal(seen[0].model, 'small-model');
-  assert.match(seen[0].system, /call the verdict tool/);
-  assert.doesNotMatch(seen[0].system, /exactly one JSON object/);
+  assert.equal(seen[0].system, 'REVIEW_POLICY');
   assert.deepEqual(output, answer, 'the verdict tool call must pass through unchanged');
 });
 
-test('omits the verdict reminder when hint is disabled', async () => {
+test('leaves a 0.4.1 verdict-tool compaction request untouched', async () => {
   const seen = [];
+  const answer = [
+    { type: 'text-delta', index: 0, text: '<user-instructions>summary</user-instructions>' },
+    { type: 'finish', reason: { kind: 'stop' } },
+  ];
   const { ctx, dispatch } = harness((options) => {
     seen.push(options);
     return (async function* raw() {
-      yield { type: 'finish', reason: { kind: 'tool-calls' } };
+      for (const chunk of answer) yield chunk;
     })();
   });
-  apply(ctx, { hint: false, provider: 'cheap-provider', model: 'small-model' });
-  await drain(dispatch(verdictReviewRequest()));
+  apply(ctx, { provider: 'cheap-provider', model: 'small-model' });
+  const request = {
+    ...verdictReviewRequest(),
+    messages: [{
+      role: 'user',
+      content: [{ type: 'text', text: '<dsh-auto type="compaction instruction" auth="context" round="2">\ndo not call the verdict tool\n</dsh-auto>' }],
+    }],
+  };
+  const output = await drain(dispatch(request));
 
+  assert.equal(seen[0].provider, 'cheap-provider');
   assert.equal(seen[0].system, 'REVIEW_POLICY');
+  assert.doesNotMatch(seen[0].system, /call the verdict tool/);
+  assert.deepEqual(output, answer);
 });
 
 test('passes the repair stream through when repair is disabled', async () => {

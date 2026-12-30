@@ -51,12 +51,26 @@ slot, locale, settings form and baseline module list are unchanged.
 
 `0.4.1-alpha.1` changes Auto review to review one whole response and ask for a
 `verdict` tool call instead of JSON text. The listener detects that protocol
-from the request's `tools` and adds `VERDICT_HINT`; it passes the stream
-through because DSH validates the verdict call and retries an invalid answer
-itself. Requests without that tool keep the 0.4.0 JSON repair path. Cordis
-4.3.1's `ctx.use()` / fiber lifecycle changes do not touch this plugin, which
-only uses `effect`, `inject`, and `on`. The `0.4.0-rc.1 → rc.2` guide changes
-only new-file permissions and does not affect the plugin.
+from the request's `tools` and leaves the system prompt and stream untouched:
+DSH owns the judging policy, validates the verdict call, and retries an invalid
+answer itself. Auto review's instruction-compaction requests reuse the same
+`purpose: 'auto-review'` and `tools: [verdict]` through `runReviewExchange`, but
+their prompt forbids tool calls, so the plugin must not inject a verdict-call
+format hint. Requests without that tool keep the 0.4.0 JSON repair path.
+
+DSH chooses the standard or strict judging rules with
+`judgingRulesFor(selection.route.model)` before the request reaches the
+plugin's `llm/stream` listener. The plugin's request-layer provider/model
+override does not regenerate that policy or the verdict tool schema, so a
+cross-class override (a model id with `deepseek` versus one without) leaves the
+actual model under the other class's rules; the recorded review route also
+stays DSH's selection. That is why 0.4.1 users should prefer DSH's built-in
+auxiliary-model setting when they need the policy selection and audit route to
+match the actual model.
+
+Cordis 4.3.1's `ctx.use()` / fiber lifecycle changes do not touch this plugin,
+which only uses `effect`, `inject`, and `on`. The `0.4.0-rc.1 → rc.2` guide
+changes only new-file permissions and does not affect the plugin.
 
 ## Releasing
 

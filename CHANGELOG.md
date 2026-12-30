@@ -17,13 +17,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and the 0.4.1 train to `~4.3.1-alpha.1`.
 - DSH `0.4.1-alpha.1` replaced Auto review's JSON text protocol with a
   `verdict` tool call. The plugin detects the request's tool schema: it still
-  overrides the route and appends a verdict-call format reminder, but passes
-  the stream through untouched so DSH validates and corrects the verdict call
-  itself. The existing repair/retry/fallback path remains for the 0.4.0 JSON
-  protocol.
+  overrides the route, but leaves the system prompt and stream untouched so DSH
+  owns the judging policy, validation, and correction. This also keeps Auto
+  review's instruction-compaction calls (which share the same `purpose` and
+  `verdict` tool but forbid tool calls) intact. The existing
+  repair/retry/fallback path remains for the 0.4.0 JSON protocol.
 - The settings card reads the model catalog through Cordis's `remote:models`
   service key; the legacy `remote.models` alias is no longer used. The card's
-  `repair` and `hint` copy describes which DSH line each knob affects.
+  `repair` and `hint` copy describes which DSH line each knob affects. The
+  `hint` setting now applies only to the 0.4.0 JSON protocol.
 
 ## [0.5.1] - 2026-12-29
 

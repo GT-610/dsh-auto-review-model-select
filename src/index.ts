@@ -28,9 +28,10 @@
  *
  * DSH 0.4.1 replaced the Auto review gate's JSON text protocol with a `verdict`
  * tool call. The listener recognizes that protocol from the request's tools:
- * it still overrides the route and appends a matching format reminder, but it
- * leaves verdict streams untouched because DSH validates those calls and owns
- * their retry-and-correction loop.
+ * it still overrides the route, but leaves the system prompt, verdict tool
+ * schema, and stream untouched because DSH owns the judging policy, validation,
+ * and retry-and-correction loop. That shared request shape also covers Auto
+ * review's instruction-compaction calls, whose prompt forbids tool calls.
  *
  * Every knob is optional; with no configuration the plugin only repairs output
  * and keeps the main model as the reviewer.
@@ -44,7 +45,6 @@ import {
   HINT,
   REPAIR_INSTRUCTION,
   REVIEW_PURPOSE,
-  VERDICT_HINT,
   createReviewStream,
   type Chunk,
 } from './repair.ts';
@@ -222,7 +222,10 @@ function installReview(ctx: HostContext, config: HostConfig): void {
         const target = route();
         const effort = text(config.reasoningEffort);
         const verdictProtocol = usesVerdictTool(options);
-        const hint = flag(config.hint, true) && typeof options.system === 'string' && options.system !== '';
+        const hint = !verdictProtocol
+          && flag(config.hint, true)
+          && typeof options.system === 'string'
+          && options.system !== '';
         let base = options;
 
         if (target !== undefined || effort !== '' || hint) {
@@ -232,7 +235,7 @@ function installReview(ctx: HostContext, config: HostConfig): void {
             rewritten.model = target.model;
           }
           if (effort !== '') rewritten.reasoningEffort = effort;
-          if (hint) rewritten.system = `${options.system ?? ''}\n\n${verdictProtocol ? VERDICT_HINT : HINT}`;
+          if (hint) rewritten.system = `${options.system ?? ''}\n\n${HINT}`;
           selfDispatched.add(rewritten);
           base = rewritten;
         }

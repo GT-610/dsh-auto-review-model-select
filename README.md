@@ -16,7 +16,7 @@ DSH 的 Auto review 是模型授权门。0.4.0 线**逐调用**审查：每次�
 ## 它做什么
 
 1. **换审查模型**：把 `auto-review` 请求重新派发到你指定的 provider/model（留空则跟随主模型）。
-2. **格式提醒**：按请求协议在 reviewer 的 system prompt 末尾追加约定的格式提醒（0.4.0 强调 JSON 协议，0.4.1 起强调调用 `verdict` 工具）。
+2. **格式提醒（仅 0.4.0）**：在 reviewer 的 system prompt 末尾再强调一次 JSON 协议；0.4.1 起提示词和 verdict 工具 schema 由 DSH 管理，插件不改写。
 3. **修复输出（仅 0.4.0 的 JSON 协议）**：在流层面把回复归一化——容忍夹叙、代码围栏、多余 `reason`、`low + deny`、`high + allow`、`max-tokens` 截断、甚至被写成 tool call 的裁决。
 4. **失败兜底（仅 0.4.0 的 JSON 协议）**：确实读不出裁决、或审查请求本身就没成功（限流、连接中断）时，默认降级为 `medium + deny`，在 `ask` 审批策略下变成一次普通审批弹窗，而不是让工具调用直接失败。审查器不可用只影响这一次裁决，不会把整轮工具调用全部拦下。0.4.1 起这些由 DSH 自己处理，插件原样透传裁决流。
 5. **拒绝理由**：你拒绝一次工具调用后，插件追问一句「为什么」，答案会作为上下文进入模型下一步——和那条 `the user rejected tool "bash"` 报错一起被读到，而不是让模型自己猜。
@@ -94,7 +94,7 @@ New-Item -ItemType SymbolicLink -Path "$env:USERPROFILE\.dsh\profiles\<profile>\
 | `provider` | `""` | 审查模型提供方；留空跟随主模型 |
 | `model` | `""` | 审查模型 id；留空跟随主模型 |
 | `reasoningEffort` | `""` | 审查时的推理强度；留空用模型默认 |
-| `hint` | `true` | 是否按请求协议追加格式提醒 |
+| `hint` | `true` | 0.4.0 是否追加 JSON 格式提醒（0.4.1 起不注入） |
 | `repair` | `true` | 0.4.0 是否归一化 JSON 裁决输出（0.4.1 起 DSH 自行校验） |
 | `retry` | `1` | 0.4.0 完全读不出 JSON 裁决时重问几次（0–2；0.4.1 起 DSH 自行纠正） |
 | `fallback` | `"deny"` | 0.4.0 读不出裁决或审查请求失败时：`deny` 转人工审批，`fail` 让调用失败（0.4.1 起由 DSH 处理） |
@@ -112,7 +112,7 @@ New-Item -ItemType SymbolicLink -Path "$env:USERPROFILE\.dsh\profiles\<profile>\
 
 - 监听 `llm/stream` waterfall，只处理 `purpose === 'auto-review'` 的请求。
 - waterfall 不能原地改请求（gate 传进来的 options 是 deep-frozen 的），所以复制一份重新 `ctx.llm.stream()`；用 `WeakSet` 标记自己派发的请求，避免递归。
-- 请求的 `tools` 里有 `verdict`（DSH 0.4.1 起的协议）时，只追加 verdict 格式提醒并把上游流原样返回；verdict 的解析、纠正与失败处理属于 DSH。
+- 请求的 `tools` 里有 `verdict`（DSH 0.4.1 起的协议）时，只改路由，system prompt、verdict 工具 schema 与上游流都原样保留；判断规则、解析、纠正与失败处理属于 DSH。这条路径也覆盖复用同一 `purpose` 和 `verdict` 工具的指令压缩请求，因此不能往 system prompt 注入“调用 verdict 工具”的提醒。
 - 其余 `auto-review` 请求按 0.4.0 的 JSON 协议处理：输出侧缓冲文本与 tool-call 参数、原样转发 reasoning/usage、丢弃 text 与 tool 块，最后合成「1 个 text 块 + `stop`」。用的是 gate 自己那套 `BlockAssembler` 能接受的形状。
 - 解析顺序：先整段 `JSON.parse`；失败则扫描文本里平衡的 `{}`/`[]`（代码围栏、夹叙、数组包装都在这一步被顺带容忍），取最后一个合法形状。
 - 归一化：`allow` 一律去掉 `reason`；`low + deny` 变 `medium + deny`（保留拒绝）；`high + allow` 变 `high + deny`（fail-closed）。
@@ -125,6 +125,8 @@ New-Item -ItemType SymbolicLink -Path "$env:USERPROFILE\.dsh\profiles\<profile>\
 - 换到另一个 provider 会丢掉审查请求的前缀缓存，长会话下审查成本会上升。
 - `run_code` 的审查范围随 DSH 版本而定（0.4.1 起整段程序按一个调用审查），本插件不改变它。
 - 0.4.1 起 `repair`、`retry`、`fallback` 不参与 verdict 协议，由 DSH 自己校验并纠正。
+- 0.4.1 起 DSH 按它选中的审查模型 id 是否含 `deepseek` 来选择标准或严格判断规则；本插件在 `llm/stream` 层替换 provider/model，不会重算 DSH 已生成的提示词与 verdict schema。如果插件指定的模型与 DSH 选中的模型跨越这个分类，实际模型收到的策略会不匹配，审查记录里的 route 也仍是 DSH 选中的路由。0.4.1 上要完全跟随 DSH 的策略选择，应优先在 DSH 自带的辅助模型设置里指定审查模型。
+- 0.4.1 起审查器的拒绝是最终结果，不再转成审批卡，因此不会触发“拒绝后追问理由”；该追问只作用于用户实际拒绝的审批请求（例如审查故障后的整次回复确认）。
 - 0.4.0 上 `retry` 每次最多追加 2 次审查请求，长会话下会放大审查成本。
 - 拒绝理由是**追加的一步**，不是审批卡里的输入框：审批答复的词表封闭，插件没有顺手夹带文字的通道。代价是拒绝后多问一句，可以直接跳过。
 - 追问不设超时：不回答、也不跳过时，这次拒绝会一直挂着（这一轮也因此停在那里）。取消这一轮就关掉问题，拒绝随即结算。
