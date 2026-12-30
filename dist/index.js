@@ -890,10 +890,15 @@ const RISKS = [
 	"high"
 ];
 /**
-* Appended to the reviewer's system prompt. It repeats the format contract at
-* the end of the system text, where models weight it most.
+* Appended to the 0.4.0 JSON reviewer's system prompt. It repeats the format
+* contract at the end of the system text, where models weight it most.
 */
 const HINT = `FORMAT REMINDER (authoritative): reply with exactly one JSON object and nothing else — no prose, no Markdown, no code fence. Valid shapes: {"risk":"low","decision":"allow"}, {"risk":"medium","decision":"allow"}, {"risk":"medium","decision":"deny"}, {"risk":"high","decision":"deny"}. A "reason" is allowed only with "deny".`;
+/**
+* Appended to the 0.4.1+ reviewer's system prompt, whose answer is the
+* `verdict` tool call rather than JSON text.
+*/
+const VERDICT_HINT = `FORMAT REMINDER (authoritative): call the verdict tool exactly once, with one entry in "verdicts" for every pending tool call in call order. Do not write the verdict as prose or JSON text.`;
 /** Follow-up user message used for a single protocol-retry attempt. */
 const REPAIR_INSTRUCTION = `FORMAT CORRECTION: the previous reply was not a single JSON object in the required shape. Review the same pending tool call again and answer with exactly one JSON object and nothing else. No prose, no Markdown, no code fence.`;
 /** Whether one parsed value is a plain object record. */
@@ -1468,6 +1473,12 @@ function createRejectionMessage(toolName, reason, id) {
 * human can reread an automatic denial while explaining their own. See
 * `./reason.ts`.
 *
+* DSH 0.4.1 replaced the Auto review gate's JSON text protocol with a `verdict`
+* tool call. The listener recognizes that protocol from the request's tools:
+* it still overrides the route and appends a matching format reminder, but it
+* leaves verdict streams untouched because DSH validates those calls and owns
+* their retry-and-correction loop.
+*
 * Every knob is optional; with no configuration the plugin only repairs output
 * and keeps the main model as the reviewer.
 *
@@ -1503,6 +1514,11 @@ function count(value, fallback, max) {
 function text(value) {
 	return read(value, "").trim();
 }
+/** Whether the request is Auto review's `verdict` tool protocol (DSH 0.4.1+). */
+function usesVerdictTool(options) {
+	if (!Array.isArray(options.tools)) return false;
+	return options.tools.some((tool) => tool !== null && typeof tool === "object" && tool.name === "verdict");
+}
 /**
 * Install the reviewer route override and the output repair.
 * @param ctx - calling plugin context.
@@ -1532,6 +1548,7 @@ function installReview(ctx, config) {
 		if (!flag(config.enabled, true)) return next();
 		const target = route();
 		const effort = text(config.reasoningEffort);
+		const verdictProtocol = usesVerdictTool(options);
 		const hint = flag(config.hint, true) && typeof options.system === "string" && options.system !== "";
 		let base = options;
 		if (target !== void 0 || effort !== "" || hint) {
@@ -1541,12 +1558,12 @@ function installReview(ctx, config) {
 				rewritten.model = target.model;
 			}
 			if (effort !== "") rewritten.reasoningEffort = effort;
-			if (hint) rewritten.system = `${options.system ?? ""}\n\n${HINT}`;
+			if (hint) rewritten.system = `${options.system ?? ""}\n\n${verdictProtocol ? VERDICT_HINT : HINT}`;
 			selfDispatched.add(rewritten);
 			base = rewritten;
 		}
 		const stream = base === options ? next() : ctx.llm.stream(base);
-		if (!flag(config.repair, true)) return stream;
+		if (verdictProtocol || !flag(config.repair, true)) return stream;
 		return createReviewStream(stream, {
 			retry: count(config.retry, 1, 2),
 			fallback: text(config.fallback) === "fail" ? "fail" : "deny",

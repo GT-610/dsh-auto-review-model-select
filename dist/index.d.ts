@@ -376,6 +376,7 @@ interface GenerateOptions {
   provider: string;
   model: string;
   system?: string;
+  tools?: readonly unknown[];
   messages: readonly unknown[];
   purpose?: string;
   reasoningEffort?: string;

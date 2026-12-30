@@ -1,13 +1,14 @@
 /**
  * Output repair for the Auto review gate.
  *
- * The gate in `@deepseek-ai/dsh-experimental-auto-review` reads the reviewer's
- * stream with a closed protocol: zero or more reasoning blocks, exactly one
- * text block holding a strict JSON `{risk, decision[, reason]}`, and a `stop`
- * finish. A general-purpose model regularly breaks that contract (prose around
- * the object, Markdown fences, `allow` with a `reason`, `low + deny`, a
- * truncated or tool-call finish). Those cases surface as `AUTO_REVIEW_FAILED`,
- * block the tool call, and are not retried.
+ * DSH 0.4.0's gate reads the reviewer's stream with a closed protocol: zero or
+ * more reasoning blocks, exactly one text block holding a strict JSON
+ * `{risk, decision[, reason]}`, and a `stop` finish. A general-purpose model
+ * regularly breaks that contract (prose around the object, Markdown fences,
+ * `allow` with a `reason`, `low + deny`, a truncated or tool-call finish).
+ * Those cases surface as `AUTO_REVIEW_FAILED`, block the tool call, and are
+ * not retried. DSH 0.4.1 replaced this with a `verdict` tool call that DSH
+ * validates and corrects itself; `src/index.ts` skips this module there.
  *
  * This module normalizes such a stream instead of trusting the prompt: it
  * buffers whatever the model produced, extracts the decision object, coerces
@@ -110,10 +111,16 @@ export interface ReviewAttempt {
 }
 
 /**
- * Appended to the reviewer's system prompt. It repeats the format contract at
- * the end of the system text, where models weight it most.
+ * Appended to the 0.4.0 JSON reviewer's system prompt. It repeats the format
+ * contract at the end of the system text, where models weight it most.
  */
 export const HINT = `FORMAT REMINDER (authoritative): reply with exactly one JSON object and nothing else — no prose, no Markdown, no code fence. Valid shapes: {"risk":"low","decision":"allow"}, {"risk":"medium","decision":"allow"}, {"risk":"medium","decision":"deny"}, {"risk":"high","decision":"deny"}. A "reason" is allowed only with "deny".`;
+
+/**
+ * Appended to the 0.4.1+ reviewer's system prompt, whose answer is the
+ * `verdict` tool call rather than JSON text.
+ */
+export const VERDICT_HINT = `FORMAT REMINDER (authoritative): call the verdict tool exactly once, with one entry in "verdicts" for every pending tool call in call order. Do not write the verdict as prose or JSON text.`;
 
 /** Follow-up user message used for a single protocol-retry attempt. */
 export const REPAIR_INSTRUCTION = `FORMAT CORRECTION: the previous reply was not a single JSON object in the required shape. Review the same pending tool call again and answer with exactly one JSON object and nothing else. No prose, no Markdown, no code fence.`;

@@ -62,6 +62,18 @@ function reviewRequest() {
   };
 }
 
+/** One 0.4.1+ review request, whose answer is the `verdict` tool call. */
+function verdictReviewRequest() {
+  return {
+    ...reviewRequest(),
+    tools: [{
+      name: 'verdict',
+      description: 'Record verdicts for the pending calls.',
+      parameters: { type: 'object', properties: { verdicts: { type: 'array' } }, required: ['verdicts'] },
+    }],
+  };
+}
+
 test('leaves non-review requests untouched', async () => {
   const seen = [];
   const { ctx, dispatch } = harness((options) => {
@@ -119,6 +131,49 @@ test('re-dispatches the review to a configured model exactly once', async () => 
     risk: 'medium',
     decision: 'allow',
   });
+});
+
+test('routes the 0.4.1 verdict-tool review and leaves its stream untouched', async () => {
+  const seen = [];
+  const answer = [
+    { type: 'block-start', index: 0, blockType: 'reasoning' },
+    { type: 'reasoning-delta', index: 0, text: 'checking' },
+    { type: 'block-end', index: 0, block: { type: 'reasoning', text: 'checking' } },
+    { type: 'block-start', index: 1, blockType: 'tool-call' },
+    { type: 'tool-call-delta', index: 1, id: 'call-1', name: 'verdict', argumentsDelta: '{"verdicts":' },
+    { type: 'tool-call-delta', index: 1, id: 'call-1', argumentsDelta: '[{"index":1,"risk":"low","userApproval":"direct","outcome":"allow"}]}' },
+    { type: 'block-end', index: 1, block: { type: 'tool-call', text: '{"verdicts":[{"index":1,"risk":"low","userApproval":"direct","outcome":"allow"}]}' } },
+    { type: 'finish', reason: { kind: 'tool-calls' } },
+  ];
+  const { ctx, dispatch } = harness((options) => {
+    seen.push(options);
+    return (async function* raw() {
+      for (const chunk of answer) yield chunk;
+    })();
+  });
+  apply(ctx, { provider: 'cheap-provider', model: 'small-model', repair: true });
+  const output = await drain(dispatch(verdictReviewRequest()));
+
+  assert.equal(seen.length, 1, 'the inner dispatch must not loop');
+  assert.equal(seen[0].provider, 'cheap-provider');
+  assert.equal(seen[0].model, 'small-model');
+  assert.match(seen[0].system, /call the verdict tool/);
+  assert.doesNotMatch(seen[0].system, /exactly one JSON object/);
+  assert.deepEqual(output, answer, 'the verdict tool call must pass through unchanged');
+});
+
+test('omits the verdict reminder when hint is disabled', async () => {
+  const seen = [];
+  const { ctx, dispatch } = harness((options) => {
+    seen.push(options);
+    return (async function* raw() {
+      yield { type: 'finish', reason: { kind: 'tool-calls' } };
+    })();
+  });
+  apply(ctx, { hint: false, provider: 'cheap-provider', model: 'small-model' });
+  await drain(dispatch(verdictReviewRequest()));
+
+  assert.equal(seen[0].system, 'REVIEW_POLICY');
 });
 
 test('passes the repair stream through when repair is disabled', async () => {

@@ -52,9 +52,11 @@ const en: Record<string, string> = {
   providerPlaceholder: 'provider route, for example deepseek-account',
   modelPlaceholder: 'model id, for example deepseek-flash',
   repair: 'Normalize a malformed decision',
-  repairHint: 'Accept prose, code fences, an unexpected reason, or a truncated finish instead of failing the call.',
+  repairHint:
+    'Repair 0.4.0 JSON decisions when the reply carries prose, code fences, an unexpected reason, or a truncated finish. On 0.4.1+ DSH validates the verdict tool call itself.',
   hint: 'Append a format reminder',
-  hintHint: 'Repeat the JSON contract at the end of the reviewer system prompt.',
+  hintHint:
+    'Repeat the output-format contract at the end of the reviewer system prompt (JSON on 0.4.0, the verdict tool call on 0.4.1+).',
   retry: 'Retries',
   retryHint: 'Re-ask the reviewer when its answer cannot be read at all.',
   retryNone: 'No retry',
@@ -97,9 +99,9 @@ const zh: Record<string, string> = {
   providerPlaceholder: '提供方路由，例如 deepseek-account',
   modelPlaceholder: '模型 id，例如 deepseek-flash',
   repair: '修正不合规的裁决',
-  repairHint: '容忍前后夹杂的文字、代码围栏、多余的 reason 或被截断的结尾，而不是让调用失败。',
+  repairHint: '0.4.0 的 JSON 裁决夹带文字、代码围栏、多余的 reason 或被截断时就地修正；0.4.1 起由 DSH 自己校验 verdict 工具调用。',
   hint: '追加格式提醒',
-  hintHint: '在审查 system prompt 末尾再强调一次 JSON 协议。',
+  hintHint: '在审查 system prompt 末尾再强调一次输出格式约定（0.4.0 是 JSON，0.4.1 起是 verdict 工具调用）。',
   retry: '重试次数',
   retryHint: '完全读不出裁决时，再问一次审查模型。',
   retryNone: '不重试',
@@ -616,22 +618,21 @@ function Unavailable({ t }: { t: Translate }): ReactElement {
 /**
  * Read the model catalog from the `models` Remote.
  *
- * Every supported DSH line serves it at `remote.models`; a profile with no LLM
+ * Every supported DSH line serves it at `remote:models`; a profile with no LLM
  * registry mounts no `models` service, which is what leaves the card on its
- * text fields. The dot-separated name is deliberate: DSH 0.3's Cordis requires
- * it, and 0.4 normalizes it to `remote:models` at runtime.
+ * text fields.
  * @param ctx - the Client plugin context.
  * @returns the catalog envelope, or undefined when the gateway is unreachable.
  */
 async function readCatalog(ctx: ClientContext): Promise<CatalogResult | undefined> {
-  const models = ctx.get('remote.models') as ModelsGateway | undefined;
+  const models = ctx.get('remote:models') as ModelsGateway | undefined;
   return typeof models?.catalog === 'function' ? models.catalog() : undefined;
 }
 
 /**
  * Register the card when the plugin loads.
  *
- * `remote.models` is deliberately absent from the list: a profile without an
+ * `remote:models` is deliberately absent from the list: a profile without an
  * LLM registry has no `models` service, and injecting it would keep the plugin
  * from ever activating there. The reader above resolves the service by name
  * instead, at the moment the card asks for the catalog.

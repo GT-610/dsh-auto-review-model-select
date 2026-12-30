@@ -26,6 +26,12 @@
  * human can reread an automatic denial while explaining their own. See
  * `./reason.ts`.
  *
+ * DSH 0.4.1 replaced the Auto review gate's JSON text protocol with a `verdict`
+ * tool call. The listener recognizes that protocol from the request's tools:
+ * it still overrides the route and appends a matching format reminder, but it
+ * leaves verdict streams untouched because DSH validates those calls and owns
+ * their retry-and-correction loop.
+ *
  * Every knob is optional; with no configuration the plugin only repairs output
  * and keeps the main model as the reviewer.
  *
@@ -38,6 +44,7 @@ import {
   HINT,
   REPAIR_INSTRUCTION,
   REVIEW_PURPOSE,
+  VERDICT_HINT,
   createReviewStream,
   type Chunk,
 } from './repair.ts';
@@ -75,6 +82,7 @@ export interface GenerateOptions {
   provider: string;
   model: string;
   system?: string;
+  tools?: readonly unknown[];
   messages: readonly unknown[];
   purpose?: string;
   reasoningEffort?: string;
@@ -170,6 +178,14 @@ function text(value: Configured<string> | undefined): string {
   return read(value, '').trim();
 }
 
+/** Whether the request is Auto review's `verdict` tool protocol (DSH 0.4.1+). */
+function usesVerdictTool(options: GenerateOptions): boolean {
+  if (!Array.isArray(options.tools)) return false;
+  return options.tools.some(
+    tool => tool !== null && typeof tool === 'object' && (tool as { name?: unknown }).name === 'verdict',
+  );
+}
+
 /**
  * Install the reviewer route override and the output repair.
  * @param ctx - calling plugin context.
@@ -205,6 +221,7 @@ function installReview(ctx: HostContext, config: HostConfig): void {
         // failure never leaves two streams alive.
         const target = route();
         const effort = text(config.reasoningEffort);
+        const verdictProtocol = usesVerdictTool(options);
         const hint = flag(config.hint, true) && typeof options.system === 'string' && options.system !== '';
         let base = options;
 
@@ -215,13 +232,15 @@ function installReview(ctx: HostContext, config: HostConfig): void {
             rewritten.model = target.model;
           }
           if (effort !== '') rewritten.reasoningEffort = effort;
-          if (hint) rewritten.system = `${options.system ?? ''}\n\n${HINT}`;
+          if (hint) rewritten.system = `${options.system ?? ''}\n\n${verdictProtocol ? VERDICT_HINT : HINT}`;
           selfDispatched.add(rewritten);
           base = rewritten;
         }
 
         const stream = base === options ? next() : ctx.llm.stream(base);
-        if (!flag(config.repair, true)) return stream;
+        // DSH 0.4.1+ parses verdict tool calls and retries invalid answers with
+        // its own correction; rewriting that stream as JSON text would break it.
+        if (verdictProtocol || !flag(config.repair, true)) return stream;
 
         return createReviewStream(stream, {
           retry: count(config.retry, 1, 2),

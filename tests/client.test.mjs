@@ -133,7 +133,7 @@ function harness(options = {}) {
         };
       }
       // The only Remote the plugin asks for: the model catalog.
-      if (name === 'remote.models') return models;
+      if (name === 'remote:models') return models;
       return undefined;
     },
     effect(execute) {

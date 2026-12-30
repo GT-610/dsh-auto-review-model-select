@@ -1,12 +1,13 @@
 /**
- * Point the development dependencies at one supported DSH release line.
+ * Point the development dependencies at one supported DSH release train.
  *
- * One source serves DSH 0.3 and 0.4: `package.json` pins the 0.3 line the
- * committed `dist/` is built with, and the compat CI job re-targets the sources
- * at the 0.4 line before installing. React is 19 on both lines, so only the
- * `@deepseek-ai/dsh-*` pins and the Cordis range move. Cordis is versioned
- * separately from DSH: 0.3 ships 4.2 and 0.4 ships 4.3, and the root copy
- * must match the peer the client packages resolve.
+ * One source serves the DSH 0.4.0 and 0.4.1 trains: `package.json` pins the
+ * 0.4.0 train the committed `dist/` is built with, and the compat CI job
+ * re-targets the sources at 0.4.1 before installing. React is 19.3 on both
+ * trains, so only the `@deepseek-ai/dsh-*` pins and the Cordis range move.
+ * Cordis is versioned separately from DSH: 0.4.0 ships 4.3.0 and 0.4.1 ships
+ * 4.3.1 prereleases, and the root copy must match the peer the client
+ * packages resolve.
  *
  * Usage: `node scripts/switch-dsh-version.mjs 0.4.0-rc.1`
  *
@@ -16,24 +17,24 @@
  */
 import { readFile, writeFile } from 'node:fs/promises'
 
-/** Cordis range each supported DSH line ships, keyed by DSH `major.minor`. */
-const CORDIS_BY_MINOR = {
-  '0.3': '~4.2.1',
-  '0.4': '~4.3.0',
+/** Cordis range each supported DSH train ships, keyed by DSH `major.minor.patch`. */
+const CORDIS_BY_TRAIN = {
+  '0.4.0': '~4.3.0',
+  '0.4.1': '~4.3.1-alpha.1',
 }
 
 /** Prefix of the SDK packages that share the DSH version. */
 const SDK_PREFIX = '@deepseek-ai/dsh-'
 
 /**
- * Parse the `major.minor` line of a release.
+ * Parse the `major.minor.patch` release train of a version.
  * @param version - a semver string such as `0.4.0-rc.1`.
- * @returns its `major.minor` key.
+ * @returns its `major.minor.patch` key.
  */
 function line(version) {
-  const match = /^(\d+)\.(\d+)\.\d+/.exec(version)
+  const match = /^(\d+)\.(\d+)\.(\d+)/.exec(version)
   if (match === null) throw new Error(`not a semver release: ${version}`)
-  return `${match[1]}.${match[2]}`
+  return `${match[1]}.${match[2]}.${match[3]}`
 }
 
 const args = process.argv.slice(2)
@@ -42,9 +43,9 @@ if (target === undefined || target.startsWith('-')) {
   throw new Error('usage: node scripts/switch-dsh-version.mjs <dsh version>')
 }
 const minor = line(target)
-const cordis = CORDIS_BY_MINOR[minor]
+const cordis = CORDIS_BY_TRAIN[minor]
 if (cordis === undefined) {
-  throw new Error(`DSH ${target} is outside the supported 0.3 and 0.4 lines`)
+  throw new Error(`DSH ${target} is outside the supported 0.4.0 and 0.4.1 trains`)
 }
 
 const manifest = JSON.parse(await readFile('package.json', 'utf8'))
