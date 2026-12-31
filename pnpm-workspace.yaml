@@ -1,2 +1,2 @@
 minimumReleaseAgeExclude:
-  - '@deepseek-ai/dsh-client-ui-primitives@0.3.0-rc.5'
+  - '@deepseek-ai/dsh-client-ui-primitives@0.4.0-rc.1'

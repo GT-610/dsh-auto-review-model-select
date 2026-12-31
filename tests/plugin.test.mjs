@@ -16,7 +16,7 @@ function attempt(reply, reason = { kind: 'stop' }) {
  * Build a context whose `llm.stream` re-enters the registered waterfall
  * listener, exactly like the LlmRuntime does.
  */
-function harness(adapter) {
+function harness(adapter, setup = {}) {
   let listener;
   const ctx = {
     on(event, fn) {
@@ -34,7 +34,10 @@ function harness(adapter) {
     inject() {
       return {};
     },
-    get() {
+    get(name) {
+      if (name === 'profileContext' && setup.version !== undefined) {
+        return { runtimeVersion: setup.version };
+      }
       return undefined;
     },
     llm: {
@@ -59,6 +62,18 @@ function reviewRequest() {
     sessionId: 'session-1',
     system: 'REVIEW_POLICY',
     messages: [{ role: 'user', content: [{ type: 'text', text: 'ENVIRONMENT' }] }],
+  };
+}
+
+/** One 0.4.1+ review request, whose answer is the `verdict` tool call. */
+function verdictReviewRequest() {
+  return {
+    ...reviewRequest(),
+    tools: [{
+      name: 'verdict',
+      description: 'Record verdicts for the pending calls.',
+      parameters: { type: 'object', properties: { verdicts: { type: 'array' } }, required: ['verdicts'] },
+    }],
   };
 }
 
@@ -119,6 +134,114 @@ test('re-dispatches the review to a configured model exactly once', async () => 
     risk: 'medium',
     decision: 'allow',
   });
+});
+
+test('ignores a verdict-tool review when no version is published', async () => {
+  const seen = [];
+  const answer = [
+    { type: 'block-start', index: 0, blockType: 'reasoning' },
+    { type: 'reasoning-delta', index: 0, text: 'checking' },
+    { type: 'block-end', index: 0, block: { type: 'reasoning', text: 'checking' } },
+    { type: 'block-start', index: 1, blockType: 'tool-call' },
+    { type: 'tool-call-delta', index: 1, id: 'call-1', name: 'verdict', argumentsDelta: '{"verdicts":' },
+    { type: 'tool-call-delta', index: 1, id: 'call-1', argumentsDelta: '[{"index":1,"risk":"low","userApproval":"direct","outcome":"allow"}]}' },
+    { type: 'block-end', index: 1, block: { type: 'tool-call', text: '{"verdicts":[{"index":1,"risk":"low","userApproval":"direct","outcome":"allow"}]}' } },
+    { type: 'finish', reason: { kind: 'tool-calls' } },
+  ];
+  const { ctx, dispatch } = harness((options) => {
+    seen.push(options);
+    return (async function* raw() {
+      for (const chunk of answer) yield chunk;
+    })();
+  });
+  apply(ctx, { provider: 'cheap-provider', model: 'small-model', repair: true });
+  const output = await drain(dispatch(verdictReviewRequest()));
+
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].provider, 'main-provider');
+  assert.equal(seen[0].model, 'main-model');
+  assert.equal(seen[0].system, 'REVIEW_POLICY');
+  assert.deepEqual(output, answer, 'the verdict tool call must pass through unchanged');
+});
+
+test('defers every Auto review request to DSH from 0.4.1 onward', async () => {
+  const seen = [];
+  const answer = [
+    { type: 'text-delta', index: 0, text: 'legacy-looking reply' },
+    { type: 'finish', reason: { kind: 'stop' } },
+  ];
+  const { ctx, dispatch } = harness((options) => {
+    seen.push(options);
+    return (async function* raw() {
+      for (const chunk of answer) yield chunk;
+    })();
+  }, { version: '0.4.1-alpha.1' });
+  apply(ctx, {
+    provider: 'cheap-provider',
+    model: 'small-model',
+    reasoningEffort: 'high',
+    hint: true,
+    repair: true,
+  });
+  const request = reviewRequest();
+  const output = await drain(dispatch(request));
+
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0], request, 'the request must not be copied or rewritten');
+  assert.equal(seen[0].provider, 'main-provider');
+  assert.equal(seen[0].model, 'main-model');
+  assert.equal(seen[0].reasoningEffort, undefined);
+  assert.equal(seen[0].system, 'REVIEW_POLICY');
+  assert.deepEqual(output, answer, 'the reply must not be repaired');
+});
+
+test('keeps the legacy route and repair path on DSH 0.4.0', async () => {
+  const seen = [];
+  const { ctx, dispatch } = harness((options) => {
+    seen.push(options);
+    return (async function* raw() {
+      yield { type: 'text-delta', index: 0, text: 'not json' };
+      yield { type: 'finish', reason: { kind: 'stop' } };
+    })();
+  }, { version: '0.4.0-rc.1' });
+  apply(ctx, { provider: 'cheap-provider', model: 'small-model', reasoningEffort: 'high', retry: 0 });
+  const output = await drain(dispatch(reviewRequest()));
+
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].provider, 'cheap-provider');
+  assert.equal(seen[0].model, 'small-model');
+  assert.equal(seen[0].reasoningEffort, 'high');
+  assert.match(seen[0].system, /FORMAT REMINDER/);
+  assert.equal(JSON.parse(output.find((chunk) => chunk.type === 'text-delta').text).decision, 'deny');
+});
+
+test('leaves a 0.4.1 verdict-tool compaction request untouched', async () => {
+  const seen = [];
+  const answer = [
+    { type: 'text-delta', index: 0, text: '<user-instructions>summary</user-instructions>' },
+    { type: 'finish', reason: { kind: 'stop' } },
+  ];
+  const { ctx, dispatch } = harness((options) => {
+    seen.push(options);
+    return (async function* raw() {
+      for (const chunk of answer) yield chunk;
+    })();
+  });
+  apply(ctx, { provider: 'cheap-provider', model: 'small-model' });
+  const request = {
+    ...verdictReviewRequest(),
+    messages: [{
+      role: 'user',
+      content: [{ type: 'text', text: '<dsh-auto type="compaction instruction" auth="context" round="2">\ndo not call the verdict tool\n</dsh-auto>' }],
+    }],
+  };
+  const output = await drain(dispatch(request));
+
+  assert.equal(seen[0].provider, 'main-provider');
+  assert.equal(seen[0].model, 'main-model');
+  assert.equal(seen[0].system, 'REVIEW_POLICY');
+  assert.doesNotMatch(seen[0].system, /call the verdict tool/);
+  assert.deepEqual(output, answer);
 });
 
 test('passes the repair stream through when repair is disabled', async () => {

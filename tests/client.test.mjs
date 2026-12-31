@@ -114,7 +114,7 @@ function configForm(options = {}) {
 
 /** Build the Client context and record what the plugin does with it. */
 function harness(options = {}) {
-  const { models, noForm = false, form } = options;
+  const { models, noForm = false, form, version } = options;
   const records = [];
   const registered = [];
   const cleanups = [];
@@ -133,7 +133,10 @@ function harness(options = {}) {
         };
       }
       // The only Remote the plugin asks for: the model catalog.
-      if (name === 'remote.models') return models;
+      if (name === 'remote:models') return models;
+      if (name === 'modules' && version !== undefined) {
+        return { manifest: { release: { version } } };
+      }
       return undefined;
     },
     effect(execute) {
@@ -353,6 +356,39 @@ test('renders the current values in native controls', async () => {
   assert.equal(selectById(tree, 'plugin-config-auto-review-retry').props.value, '2');
   assert.equal(selectById(tree, 'plugin-config-auto-review-fallback').props.value, 'fail');
   assert.equal(buttonByText(tree, 't:save'), undefined, 'the card offers no manual save');
+});
+
+test('hides the 0.4.0-only controls on DSH 0.4.1+ and keeps the reason switch', async () => {
+  const plugin = loadPlugin();
+  const box = harness({
+    version: '0.4.1-alpha.1',
+    value: { provider: 'prov-a', model: 'model-a', repair: false, askReason: false },
+  });
+  const tree = await mount(plugin, box);
+
+  assert.match(textOf(tree.toJSON()), /t:nativeRoutingNotice/);
+  assert.equal(selectById(tree, 'plugin-config-auto-review-provider'), undefined);
+  assert.equal(inputById(tree, 'plugin-config-auto-review-provider'), undefined);
+  assert.equal(selectById(tree, 'plugin-config-auto-review-model'), undefined);
+  assert.equal(inputById(tree, 'plugin-config-auto-review-model'), undefined);
+  assert.equal(selectById(tree, 'plugin-config-auto-review-effort'), undefined);
+  assert.equal(selectById(tree, 'plugin-config-auto-review-retry'), undefined);
+  assert.equal(selectById(tree, 'plugin-config-auto-review-fallback'), undefined);
+  assert.equal(switchByLabel(tree, 't:repair'), undefined);
+  assert.equal(switchByLabel(tree, 't:hint'), undefined);
+  assert.equal(switchByLabel(tree, 't:enabled').props.disabled, false);
+  assert.equal(switchByLabel(tree, 't:enabled').props['aria-checked'], true);
+  assert.equal(switchByLabel(tree, 't:askReason').props['aria-checked'], false);
+});
+
+test('keeps the legacy controls when DSH reports 0.4.0', async () => {
+  const plugin = loadPlugin();
+  const tree = await mount(plugin, harness({ version: '0.4.0-rc.1' }));
+
+  assert.equal(textOf(tree.toJSON()).includes('t:nativeRoutingNotice'), false);
+  assert.ok(inputById(tree, 'plugin-config-auto-review-provider'));
+  assert.ok(switchByLabel(tree, 't:repair'));
+  assert.ok(switchByLabel(tree, 't:askReason'));
 });
 
 test('writes a switch edit as soon as it settles', async () => {

@@ -6,7 +6,30 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-_Nothing yet._
+### Changed
+
+- Supported DSH is now `>=0.4.0-rc.1 <0.5.0-0`. The 0.4.0 line is covered from
+  `0.4.0-rc.1` (kept as the floor while `0.4.0-rc.2` is fresh) through its
+  later builds, and the 0.4.1 line up to its newest build `0.4.1-alpha.1`. The
+  0.3 line and its Cordis 4.2 mapping are dropped. Dev pins, the lockfile, and
+  the committed `dist/` target `0.4.0-rc.1`; compat CI targets
+  `0.4.1-alpha.1`, and `switch:dsh` maps the 0.4.0 train to Cordis `~4.3.0`
+  and the 0.4.1 train to `~4.3.1-alpha.1`.
+- DSH `0.4.1-alpha.1` replaced Auto review's JSON text protocol with a
+  `verdict` tool call and made reviewer selection, judging rules, validation,
+  and compaction native DSH responsibilities. From 0.4.1 the plugin leaves
+  every `auto-review` request untouched (no provider/model/effort override, no
+  hint injection, and no stream repair/retry/fallback), keeping DSH's native
+  auxiliary-model settings, policy choice, and audit route aligned. The
+  settings card hides those 0.4.0-only controls on 0.4.1+ and points to DSH's
+  Auto mode settings, keeping only the plugin switch and the rejection-reason
+  question. The plugin also reads the Host version via
+  `profileContext.runtimeVersion` and falls back to the `verdict` tool when no
+  version is published.
+- The settings card reads the model catalog through Cordis's `remote:models`
+  service key; the legacy `remote.models` alias is no longer used. The
+  0.4.0-only route and output-repair fields remain in the config schema for
+  compatibility until the support floor moves to 0.4.1.
 
 ## [0.5.1] - 2026-12-29
 

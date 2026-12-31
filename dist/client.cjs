@@ -451,6 +451,27 @@ const STYLES = `
   [${SCOPE}] .ar-hint { grid-column: 1; }
 }
 `;
+// src/version.ts
+/**
+* DSH release boundary for Auto review ownership.
+*
+* DSH 0.4.1 replaced the per-call JSON gate with its own verdict-tool review,
+* judging rules, and auxiliary-model selection. From that release on this
+* plugin leaves the review request alone instead of rerouting it after DSH has
+* prepared its policy and route.
+*
+* @module dsh-auto-review-model-select/version
+*/
+/** Whether a DSH version is 0.4.1 or later (prereleases included). */
+function isNativeAutoReviewRelease(version) {
+	if (typeof version !== "string") return false;
+	const match = /^v?(\d+)\.(\d+)\.(\d+)/.exec(version.trim());
+	if (match === null) return false;
+	const major = Number(match[1]);
+	const minor = Number(match[2]);
+	const patch = Number(match[3]);
+	return major > 0 || minor > 4 || minor === 4 && patch >= 1;
+}
 // src/client/index.tsx
 /**
 * Settings card for Auto review, rendered as a page on the bundle's Plugins
@@ -482,6 +503,7 @@ const DICTS = {
 		sectionReason: "Rejection reason",
 		enabled: "Enable this plugin",
 		enabledHint: "Turn it off to leave Auto review exactly as DSH ships it.",
+		nativeRoutingNotice: "DSH 0.4.1+ selects the reviewer model and validates its output natively. Configure the reviewer under DSH Auto mode settings; this plugin only adds the rejection-reason question.",
 		provider: "Provider",
 		providerHint: "Leave it on the main model to keep the reviewer on the route the Session already uses.",
 		model: "Model",
@@ -493,9 +515,9 @@ const DICTS = {
 		providerPlaceholder: "provider route, for example deepseek-account",
 		modelPlaceholder: "model id, for example deepseek-flash",
 		repair: "Normalize a malformed decision",
-		repairHint: "Accept prose, code fences, an unexpected reason, or a truncated finish instead of failing the call.",
-		hint: "Append a format reminder",
-		hintHint: "Repeat the JSON contract at the end of the reviewer system prompt.",
+		repairHint: "Repair 0.4.0 JSON decisions when the reply carries prose, code fences, an unexpected reason, or a truncated finish. On 0.4.1+ DSH validates the verdict tool call itself.",
+		hint: "Append the 0.4.0 format reminder",
+		hintHint: "Repeat the JSON contract at the end of the reviewer system prompt on 0.4.0 only; on 0.4.1+ DSH owns the verdict-tool prompt.",
 		retry: "Retries",
 		retryHint: "Re-ask the reviewer when its answer cannot be read at all.",
 		retryNone: "No retry",
@@ -524,6 +546,7 @@ const DICTS = {
 		sectionReason: "拒绝理由",
 		enabled: "启用本插件",
 		enabledHint: "关闭后自动审查完全按 DSH 原始行为运行。",
+		nativeRoutingNotice: "DSH 0.4.1 起由原生设置选择审查模型并校验输出。请在 DSH 的自动权限模式设置中配置审查模型；本插件只保留拒绝理由追问。",
 		provider: "提供方",
 		providerHint: "保持“跟随主模型”时，审查沿用会话原本的提供方。",
 		model: "模型",
@@ -535,9 +558,9 @@ const DICTS = {
 		providerPlaceholder: "提供方路由，例如 deepseek-account",
 		modelPlaceholder: "模型 id，例如 deepseek-flash",
 		repair: "修正不合规的裁决",
-		repairHint: "容忍前后夹杂的文字、代码围栏、多余的 reason 或被截断的结尾，而不是让调用失败。",
-		hint: "追加格式提醒",
-		hintHint: "在审查 system prompt 末尾再强调一次 JSON 协议。",
+		repairHint: "0.4.0 的 JSON 裁决夹带文字、代码围栏、多余的 reason 或被截断时就地修正；0.4.1 起由 DSH 自己校验 verdict 工具调用。",
+		hint: "追加 0.4.0 的格式提醒",
+		hintHint: "只在 0.4.0 上于审查 system prompt 末尾再强调一次 JSON 协议；0.4.1 起由 DSH 自己维护 verdict 工具提示词。",
 		retry: "重试次数",
 		retryHint: "完全读不出裁决时，再问一次审查模型。",
 		retryNone: "不重试",
@@ -663,7 +686,7 @@ function SwitchRow(props) {
 * @param props - the translator, the auto-saving form, and the catalog read.
 * @returns the page's form.
 */
-function Panel({ t, form, loadCatalog }) {
+function Panel({ t, form, loadCatalog, native }) {
 	const state = (0, react.useSyncExternalStore)(form.subscribe, form.getSnapshot);
 	const [catalog, setCatalog] = (0, react.useState)(null);
 	const [catalogError, setCatalogError] = (0, react.useState)(null);
@@ -674,6 +697,7 @@ function Panel({ t, form, loadCatalog }) {
 	const translate = (0, react.useRef)(t);
 	translate.current = t;
 	(0, react.useEffect)(() => {
+		if (native) return;
 		let alive = true;
 		const read = async () => {
 			const result = await loadCatalog();
@@ -695,7 +719,11 @@ function Panel({ t, form, loadCatalog }) {
 		return () => {
 			alive = false;
 		};
-	}, [attempt, loadCatalog]);
+	}, [
+		attempt,
+		loadCatalog,
+		native
+	]);
 	(0, react.useEffect)(() => () => {
 		form.commit();
 		form.detach();
@@ -891,7 +919,19 @@ function Panel({ t, form, loadCatalog }) {
 					}
 				})
 			}),
-			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
+			native ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
+				className: "ar-section",
+				"aria-labelledby": sectionModelId,
+				children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h4", {
+					className: "ar-section-title",
+					id: sectionModelId,
+					children: t("sectionModel")
+				}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+					className: "ar-frame-notice",
+					role: "status",
+					children: t("nativeRoutingNotice")
+				})]
+			}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
 				className: "ar-section",
 				"aria-labelledby": sectionModelId,
 				children: [
@@ -945,8 +985,7 @@ function Panel({ t, form, loadCatalog }) {
 						})
 					})
 				]
-			}),
-			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
+			}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
 				className: "ar-section",
 				"aria-labelledby": sectionRepairId,
 				children: [
@@ -1060,7 +1099,7 @@ function Panel({ t, form, loadCatalog }) {
 						})
 					})
 				]
-			}),
+			})] }),
 			/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
 				className: "ar-section",
 				"aria-labelledby": sectionReasonId,
@@ -1112,21 +1151,29 @@ function Unavailable({ t }) {
 /**
 * Read the model catalog from the `models` Remote.
 *
-* Every supported DSH line serves it at `remote.models`; a profile with no LLM
+* Every supported DSH line serves it at `remote:models`; a profile with no LLM
 * registry mounts no `models` service, which is what leaves the card on its
-* text fields. The dot-separated name is deliberate: DSH 0.3's Cordis requires
-* it, and 0.4 normalizes it to `remote:models` at runtime.
+* text fields.
 * @param ctx - the Client plugin context.
 * @returns the catalog envelope, or undefined when the gateway is unreachable.
 */
 async function readCatalog(ctx) {
-	const models = ctx.get("remote.models");
+	const models = ctx.get("remote:models");
 	return typeof models?.catalog === "function" ? models.catalog() : void 0;
+}
+/** Read the page's boot DSH version from the module system or boot graph. */
+function readClientDshVersion(ctx) {
+	const fromModules = ctx.get("modules")?.manifest?.release?.version;
+	if (typeof fromModules === "string") return fromModules;
+	if (typeof window !== "undefined") {
+		const boot = window.__DSH_BOOT__;
+		if (typeof boot?.release?.version === "string") return boot.release.version;
+	}
 }
 /**
 * Register the card when the plugin loads.
 *
-* `remote.models` is deliberately absent from the list: a profile without an
+* `remote:models` is deliberately absent from the list: a profile without an
 * LLM registry has no `models` service, and injecting it would keep the plugin
 * from ever activating there. The reader above resolves the service by name
 * instead, at the moment the card asks for the catalog.
@@ -1171,7 +1218,8 @@ function apply(ctx) {
 		return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Panel, {
 			t,
 			form,
-			loadCatalog
+			loadCatalog,
+			native: isNativeAutoReviewRelease(readClientDshVersion(ctx))
 		});
 	};
 	ctx.slots.inject("plugins.bundle.config", () => ctx.slots.register({
