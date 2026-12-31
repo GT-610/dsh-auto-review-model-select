@@ -368,7 +368,9 @@ test('hides the 0.4.0-only controls on DSH 0.4.1+ and keeps the reason switch', 
 
   assert.match(textOf(tree.toJSON()), /t:nativeRoutingNotice/);
   assert.equal(selectById(tree, 'plugin-config-auto-review-provider'), undefined);
+  assert.equal(inputById(tree, 'plugin-config-auto-review-provider'), undefined);
   assert.equal(selectById(tree, 'plugin-config-auto-review-model'), undefined);
+  assert.equal(inputById(tree, 'plugin-config-auto-review-model'), undefined);
   assert.equal(selectById(tree, 'plugin-config-auto-review-effort'), undefined);
   assert.equal(selectById(tree, 'plugin-config-auto-review-retry'), undefined);
   assert.equal(selectById(tree, 'plugin-config-auto-review-fallback'), undefined);

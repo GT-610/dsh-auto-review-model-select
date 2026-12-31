@@ -144,7 +144,7 @@ New-Item -ItemType SymbolicLink -Path "$env:USERPROFILE\.dsh\profiles\<profile>\
 pnpm install
 pnpm check   # 类型检查 + 代码检查 + 构建 + 单元测试 + 产物纯净度 + 语言卡片
 pnpm test    # 重新构建客户端产物并跑测试
-pnpm switch:dsh 0.4.0-rc.1  # 切换开发依赖到另一条 DSH 线（0.4.0-rc.1 或 0.4.1-alpha.1）
+pnpm switch:dsh 0.4.1-alpha.1  # 切换开发依赖到另一条 DSH 线（切回下限用 0.4.0-rc.1）
 ```
 
 `dist/` 随仓库提交，CI 会重新构建并比对，产物漂移直接失败。发布流程与产物约定见 [开发说明](docs/development.md)。

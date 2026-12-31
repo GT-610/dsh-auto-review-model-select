@@ -144,7 +144,7 @@ The card saves as you change it: switches and selects write immediately, a text 
 pnpm install
 pnpm check   # typecheck + lint + build + unit tests + bundle purity + locale cards
 pnpm test    # rebuild the client artifact, then run the tests
-pnpm switch:dsh 0.4.0-rc.1  # repoint the dev dependencies at the other DSH line (0.4.0-rc.1 or 0.4.1-alpha.1)
+pnpm switch:dsh 0.4.1-alpha.1  # repoint the dev dependencies at the other DSH line (use 0.4.0-rc.1 to return to the floor)
 ```
 
 `dist/` is committed, and CI rebuilds it and compares: a drifted artifact fails the build. Release and artifact conventions are in the [development notes](docs/development.md).
